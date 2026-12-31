@@ -22,26 +22,47 @@ public final class RemoteService extends AccessibilityService {
         void statusChanged();
         boolean testing();
         void detected(KeyEvent event,boolean fromService);
+        void directDetected(InputDevice device,int code);
     }
 
     static Monitor monitor;
+    static RemoteLink link;
+    // A system assistant can take focus before Shizuku delivers a voice event.
+    // An explicit, time-limited test may retain just its result until the page resumes.
+    static final class VoiceTest {
+        final long until=SystemClock.uptimeMillis()+8000;
+        InputDevice hit;
+        boolean active() { return SystemClock.uptimeMillis()<=until; }
+    }
+    static VoiceTest voiceTest;
     static boolean connected;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final KeyRouter router = new KeyRouter(new KeyRouter.Clock() {
+    private final KeyRouter.Clock clock = new KeyRouter.Clock() {
         public long now() { return SystemClock.uptimeMillis(); }
         public void post(Runnable task,long delay) { handler.postDelayed(task,delay); }
-    });
+    };
+    private final KeyRouter router=new KeyRouter(clock), directRouter=new KeyRouter(clock);
     private final Map<Long,Integer> pointerPresses = new HashMap<>();
     private Profiles profiles;
     private Pointer pointer;
     private String foreground;
     private KeyguardManager keyguard;
     private PowerManager power;
-    private final SharedPreferences.OnSharedPreferenceChangeListener changed = (p,k) -> cancel();
+    private final SharedPreferences.OnSharedPreferenceChangeListener changed = (p,k) -> {
+        cancel();
+        if ("remoteReader".equals(k) || "device".equals(k) || "paused".equals(k))
+            handler.post(()->{ if (link!=null) link.refresh(); });
+    };
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
         @Override public void onReceive(Context c,Intent intent) {
+            if (Intent.ACTION_USER_PRESENT.equals(intent.getAction()) || Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
+                if (link!=null) link.refresh();
+                return;
+            }
             foreground=null;
+            voiceTest=null;
             cancel();
+            if (link!=null) link.suspend();
         }
     };
 
@@ -52,15 +73,21 @@ public final class RemoteService extends AccessibilityService {
             power = getSystemService(PowerManager.class);
             pointer = new Pointer(this,(x,y) -> touch(x,y,70,false));
             profiles.prefs.registerOnSharedPreferenceChangeListener(changed);
-            registerReceiver(screenOff,new IntentFilter(Intent.ACTION_SCREEN_OFF));
+            IntentFilter state=new IntentFilter(Intent.ACTION_SCREEN_OFF);
+            state.addAction(Intent.ACTION_USER_PRESENT);
+            state.addAction(Intent.ACTION_SCREEN_ON);
+            registerReceiver(screenOff,state);
+            link=new RemoteLink(this,profiles);
         }
         foreground=null;
         connected=true;
+        link.refresh();
         if (monitor!=null) monitor.statusChanged();
     }
 
     private void cancel() {
         router.cancelPending();
+        cancelDirect();
         pointerPresses.clear();
         if (pointer!=null) pointer.hide();
     }
@@ -80,7 +107,7 @@ public final class RemoteService extends AccessibilityService {
                 && windowClass.toLowerCase(Locale.ROOT).contains("volume");
     }
 
-    private boolean unlocked() {
+    boolean unlocked() {
         return connected && power.isInteractive() && !keyguard.isKeyguardLocked();
     }
 
@@ -91,7 +118,7 @@ public final class RemoteService extends AccessibilityService {
 
     @Override protected boolean onKeyEvent(KeyEvent event) {
         int code=event.getKeyCode(), deviceId=event.getDeviceId(), scan=event.getScanCode();
-        int raw=code==KEYCODE_UNKNOWN ? -scan : code;
+        int raw=KeySignal.routingId(code,scan,event.getSource());
         long owner=(((long)deviceId)<<32) | (raw & 0xffffffffL);
         if (event.getAction()==KeyEvent.ACTION_UP) {
             pointerPresses.remove(owner);
@@ -105,15 +132,25 @@ public final class RemoteService extends AccessibilityService {
             return router.down(deviceId,raw,repeats,Action.PASS,Action.PASS,Action.PASS,(a,i)->false);
         }
         pointerPresses.remove(owner);
-        if (!unlocked() || !Keys.detectable(event)) return false;
+        if (!unlocked()) return false;
         InputDevice device=event.getDevice();
+        if (!Keys.detectable(event)) return false;
+        // The same physical button may also have an ordinary Android event. Only one
+        // route may run mappings. The detector still shows an unmatched Android signal.
+        boolean direct=link.handles(device) && Keys.directCandidate(event);
         if (monitor!=null && monitor.testing()) {
             monitor.detected(event,true);
             return Keys.external(device) && consume(deviceId,raw);
         }
         String pkg=foreground;
         if (!event.hasNoModifiers() || !allowed(pkg) || !profiles.accepts(device)) return false;
-        int key=profiles.logical(device,code,scan);
+        if (direct) {
+            // Android may also deliver an ordinary voice key. Only take ownership if
+            // a voice action is configured. Scan 240 can include unrelated controls.
+            return (scan==582 || scan==583) && profiles.configured(profiles.scope(pkg),KEYCODE_VOICE_ASSIST)
+                    && consume(deviceId,raw);
+        }
+        int key=profiles.logical(new KeySignal(device.getDescriptor(),code,scan,event.getSource()));
         if (!Keys.supported(key)) return false;
         if (pointer.handle(deviceId,key,0)) {
             pointerPresses.put(owner,key);
@@ -122,6 +159,28 @@ public final class RemoteService extends AccessibilityService {
         Binding[] actions=profiles.bindings(profiles.scope(pkg),key);
         return router.down(deviceId,raw,0,actions[0].action,actions[1].action,actions[2].action,
                 (action,slot) -> allowed(pkg) && send(actions[slot],deviceId));
+    }
+
+    void cancelDirect() { directRouter.clear(); }
+
+    void direct(InputDevice device,int code,boolean down) {
+        int id=device.getId();
+        if (!down) { directRouter.up(id,code,false); return; }
+        if (!unlocked() || profiles.paused()) return;
+        if (code==KEYCODE_VOICE_ASSIST && voiceTest!=null && voiceTest.active()) {
+            voiceTest.hit=device;
+            if (monitor!=null) monitor.directDetected(device,code);
+            return;
+        }
+        if (monitor!=null && monitor.testing()) {
+            monitor.directDetected(device,code);
+            return;
+        }
+        String pkg=foreground;
+        if (!allowed(pkg)) return;
+        Binding[] b=profiles.bindings(profiles.scope(pkg),code);
+        directRouter.down(id,code,0,b[0].action,b[1].action,b[2].action,
+                (action,slot)->allowed(pkg) && link!=null && link.handles(device) && send(b[slot],id));
     }
 
     private boolean consume(int id,int raw) {
@@ -220,6 +279,9 @@ public final class RemoteService extends AccessibilityService {
 
     @Override public void onDestroy() {
         connected=false;
+        voiceTest=null;
+        if (link!=null) link.close();
+        link=null;
         foreground=null;
         cancel();
         router.clear();

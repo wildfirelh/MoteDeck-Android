@@ -104,7 +104,8 @@ final class ButtonEditor {
         profiles.assign(app,code,slot,b);
         refresh.run();
         if (!profiles.enabled(app)) ui.toast("已保存，请打开「"+profiles.label(app)+"」开关");
-        else if (Keys.needsLearning(code) && !profiles.learned(code)) ui.toast("动作已保存，请再识别实体键");
+        else if (Keys.needsLearning(code) && !profiles.learned(code) &&
+                !(Keys.dedicated(code) && profiles.advanced()!=null)) ui.toast("动作已保存，请再识别实体键");
     }
 
     private void website(String app,int code,int slot,Binding current) {

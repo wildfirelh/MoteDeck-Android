@@ -23,10 +23,19 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
     private ButtonEditor editor;
     private Transfer transfer;
     private UpdateUi updates;
+    private RemoteOptions remote;
     private ScrollView scroll;
     private LinearLayout body, nav;
-    private int lastCode=-1;
-    private int lastScan;
+    private KeySignal last;
+    private int directKey;
+    private RemoteService.VoiceTest voiceTest;
+    private boolean voiceTimeout;
+    private final Runnable voiceDeadline=()->{
+        if (page==1 && learning==KeyEvent.KEYCODE_VOICE_ASSIST && last==null && directKey==0) {
+            voiceTimeout=true;
+            render();
+        }
+    };
     private InputDevice lastDevice;
     private long lastTime = -1;
     private boolean seenByService;
@@ -37,6 +46,7 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
         editor=new ButtonEditor(this,profiles,this::render);
         transfer=new Transfer(this,profiles,()->navigate(0));
         updates=new UpdateUi(this,this::render);
+        remote=new RemoteOptions(this,profiles,this::render);
         if (saved==null) updates.start();
         if (saved != null) {
             page=saved.getInt("page");
@@ -90,7 +100,19 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
     @Override protected void onResume() {
         super.onResume();
         RemoteService.monitor = this;
-        render();
+        if (page==1 && learning==KeyEvent.KEYCODE_VOICE_ASSIST && voiceTest!=null
+                && voiceTest==RemoteService.voiceTest && voiceTest.hit!=null) {
+            directDetected(voiceTest.hit,KeyEvent.KEYCODE_VOICE_ASSIST);
+        } else {
+            render();
+            waitForVoice();
+        }
+    }
+
+    @Override protected void onDestroy() {
+        stopVoiceTest();
+        remote.close();
+        super.onDestroy();
     }
 
     @Override protected void onPause() {
@@ -116,6 +138,7 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
 
     private void navigate(int index) {
         if (page != index) clearDetection();
+        if (index!=1) stopVoiceTest();
         if (index!=1) learning=0;
         page = index;
         render();
@@ -244,16 +267,17 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
             details.setPadding(dp(3),dp(6),dp(14),dp(6));
             full(details,text(Keys.label(selected),21,INK,true));
             boolean learned=profiles.learned(selected);
-            if (learned || Keys.needsLearning(selected) || Keys.special(selected)) {
+            boolean advanced=Keys.dedicated(selected) && profiles.advanced()!=null;
+            if (advanced || learned || Keys.needsLearning(selected) || Keys.special(selected)) {
                 gap(details,4);
-                full(details,text(learned?"已识别实体键":Keys.needsLearning(selected)?"请先识别此键":"系统可能保留此键",12,MUTED,false));
+                full(details,text(selected==Keys.SHARED?"同码按键共用动作":advanced?"已开启专用键增强":learned?"已识别实体键":Keys.needsLearning(selected)?"请先识别此键":"系统可能保留此键",12,MUTED,false));
             }
             gap(details,12);
             for (int slot=0;slot<3;slot++) {
                 slotRow(details,app,slot);
                 gap(details,7);
             }
-            LinearLayout identify=button(learned?"管理识别":"识别此键",TEST,false,()->learnOrForget(selected));
+            LinearLayout identify=button(learned?"管理识别":advanced?"测试此键":"识别此键",TEST,false,()->learnOrForget(selected));
             full(details,identify);
             flex(panel,details);
             full(card,panel);
@@ -351,7 +375,10 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
     }
 
     private void clearDetection() {
-        lastCode=-1;
+        if (body!=null) body.removeCallbacks(voiceDeadline);
+        last=null;
+        directKey=0;
+        voiceTimeout=false;
         lastDevice=null;
         lastTime=-1;
         seenByService=false;
@@ -366,9 +393,23 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
         }).show();
     }
     private void startLearning(int code) {
+        stopVoiceTest();
         clearDetection();
         learning=code;
         navigate(1);
+        waitForVoice();
+    }
+    private void stopVoiceTest() {
+        if (RemoteService.voiceTest==voiceTest) RemoteService.voiceTest=null;
+        voiceTest=null;
+    }
+    private void waitForVoice() {
+        body.removeCallbacks(voiceDeadline);
+        if (page==1 && learning==KeyEvent.KEYCODE_VOICE_ASSIST) {
+            if (voiceTest==null || RemoteService.voiceTest!=voiceTest)
+                RemoteService.voiceTest=voiceTest=new RemoteService.VoiceTest();
+            body.postDelayed(voiceDeadline,Math.max(0,voiceTest.until-android.os.SystemClock.uptimeMillis()));
+        }
     }
     @Override public boolean testing() { return (page==1 || page==0) && hasWindowFocus(); }
 
@@ -383,66 +424,130 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
     @Override public void detected(KeyEvent event,boolean fromService) {
         InputDevice device=event.getDevice();
         if (page==0 && !Keys.external(device)) return;
-        if (event.getEventTime()==lastTime && !fromService) return;
+        KeySignal signal=new KeySignal(device==null?"":device.getDescriptor(),event.getKeyCode(),
+                event.getScanCode(),event.getSource());
+        if (!fromService && signal.samePress(event.getDeviceId(),event.getEventTime(),last,
+                lastDevice==null?-1:lastDevice.getId(),lastTime)) return;
+        // A raw callback may arrive either before or after Android's copy of this event.
+        if (Keys.directCandidate(event) && RemoteService.link!=null && RemoteService.link.handles(device)) {
+            if (page==0 || directKey!=0 && lastDevice!=null && lastDevice.getId()==device.getId()
+                    && Math.abs(event.getEventTime()-lastTime)<200) return;
+        }
+        if (learning==KeyEvent.KEYCODE_VOICE_ASSIST && !Keys.external(device)) return;
+        body.removeCallbacks(voiceDeadline);
+        voiceTimeout=false;
+        directKey=0;
         lastTime=event.getEventTime();
-        lastCode=event.getKeyCode();
-        lastScan=event.getScanCode();
+        last=signal;
         lastDevice=device;
         seenByService=fromService;
         if (page==0) {
-            int logical=profiles.logical(device,lastCode,lastScan);
+            int logical=profiles.logical(last);
             if (Keys.supported(logical)) chooseKey(logical);
             else { page=1; render(); }
         } else render();
     }
 
+    @Override public void directDetected(InputDevice device,int code) {
+        clearDetection();
+        lastTime=android.os.SystemClock.uptimeMillis();
+        lastDevice=device;
+        directKey=code;
+        seenByService=true;
+        if (page==0) chooseKey(code);
+        else render();
+    }
+
     private void detector() {
-        boolean received=lastCode>=0;
+        boolean raw=directKey!=0, received=raw || last!=null;
+        boolean unknown=last!=null && last.ambiguous();
         boolean eligible=profiles.accepts(lastDevice);
-        int logical=profiles.logical(lastDevice,lastCode,lastScan);
+        int logical=raw?directKey:profiles.logical(last);
+        boolean enhancing=unknown && RemoteService.link!=null && RemoteService.link.handles(lastDevice);
+        boolean voice=learning==KeyEvent.KEYCODE_VOICE_ASSIST;
         LinearLayout panel=card();
-        pad(panel,18,19);
+        pad(panel,17,16);
         panel.setGravity(Gravity.CENTER_HORIZONTAL);
-        add(panel,badge(received?Icons.shape(logical):REMOTE,SOFT,ACCENT,62,34),62,62);
-        gap(panel,11);
-        String prompt=learning==0?"按一下遥控器":"请按「"+Keys.label(learning)+"」";
-        add(panel,text(received?Keys.label(logical):prompt,21,INK,true),WRAP,WRAP);
-        gap(panel,7);
-        String data=received?"键码 "+lastCode+"    ·    扫描码 "+lastScan:"检测遥控器传给手机的按键信号";
-        add(panel,text(data,14,MUTED,false),WRAP,WRAP);
+        add(panel,badge(received?Icons.shape(logical):REMOTE,SOFT,ACCENT,52,29),52,52);
+        gap(panel,10);
+        String prompt=voiceTimeout?"未收到语音键信号":voice?"请按黑色语音键":learning==0?"按一下遥控器":"请按「"+Keys.label(learning)+"」";
+        String name=unknown && logical!=Keys.SHARED?"同码信号":Keys.label(logical);
+        centered(panel,received?name:prompt,20,INK,true);
+        gap(panel,6);
+        String data=raw?(directKey==KeyEvent.KEYCODE_VOICE_ASSIST?"Shizuku 已识别 · 系统仍可能接管":"Shizuku 已识别 · 可单独映射"):received?"键码 "+last.code+"    ·    扫描码 "+last.scan:
+                voiceTimeout?"系统可能接管了按键，或遥控器没有发送按键事件。":voice?"8 秒内短按或长按，再松开":"检测遥控器传给手机的按键信号";
+        centered(panel,data,14,raw?ACCENT:MUTED,false);
         if (received) {
-            gap(panel,12);
-            divider(panel,12);
-            gap(panel,13);
-            TextView source=text(lastDevice==null?"未知设备":lastDevice.getName(),15,INK,true);
-            source.setGravity(Gravity.CENTER);
-            full(panel,source);
-            gap(panel,6);
-            add(panel,text(seenByService?"无障碍服务已收到按键":"当前页面已收到按键",14,ACCENT,false),WRAP,WRAP);
-            gap(panel,6);
-            add(panel,text(eligible?"符合设备筛选条件":"不在当前设备范围内",13,MUTED,false),WRAP,WRAP);
+            gap(panel,10);
+            divider(panel,10);
+            gap(panel,10);
+            centered(panel,lastDevice==null?"未知设备":lastDevice.getName(),15,INK,true);
+            gap(panel,5);
+            centered(panel,raw?"专用键增强已收到按键":seenByService?"无障碍服务已收到按键":"当前页面已收到按键",13,ACCENT,false);
+            gap(panel,5);
+            centered(panel,eligible?"符合设备筛选条件":"不在当前设备范围内",13,MUTED,false);
+            if (unknown && lastDevice!=null) {
+                gap(panel,5);
+                centered(panel,"设备 "+lastDevice.getId()+" · 来源 0x"+Integer.toHexString(last.source),12,MUTED,false);
+            }
         }
         full(body,panel);
-        gap(body,12);
-        if (received) {
-            if (learning!=0) full(body,button("绑定为「"+Keys.label(learning)+"」",CHECK,true,()->assignPhysical(learning)));
-            else if (Keys.supported(logical)) full(body,button("设置「"+Keys.label(logical)+"」的动作",MAP,true,()->chooseKey(logical)));
-            gap(body,8);
-            full(body,button("指定实体键位",REMOTE,false,this::identify));
-            if (lastDevice!=null && !lastDevice.isVirtual()) {
+        gap(body,10);
+        if (unknown) {
+            description(body,enhancing?"暂未匹配到独立编号。请再按一次。增强连接时共享键不会触发。":
+                    "安卓将这个信号标成未知键。同一设备和来源的 0 / 240 无法分别绑定。可试用增强模式，或给共用信号设置单击、双击和长按。");
+            gap(body,10);
+        }
+        if (received && !unknown) {
+            if (raw || learning==0 && Keys.supported(logical)) {
+                full(body,button("设置「"+Keys.label(logical)+"」的动作",MAP,true,()->chooseKey(logical)));
+            } else if (learning!=0 && learning!=Keys.SHARED)
+                full(body,button("绑定为「"+Keys.label(learning)+"」",CHECK,true,()->assignPhysical(learning)));
+            if (!raw) {
                 gap(body,8);
-                if (eligible && profiles.pinned()) full(body,button("取消设备限定",REMOTE,false,()->{profiles.pin(null); render();}));
-                else full(body,button("仅使用这台设备",REMOTE,false,()->pin(lastDevice)));
+                full(body,button("指定实体键位",REMOTE,false,this::identify));
             }
-        } else full(body,button("打开蓝牙设置",BLUETOOTH,false,()->settings(Settings.ACTION_BLUETOOTH_SETTINGS)));
+            gap(body,8);
+        }
+        remote.panel(body,lastDevice);
+        if (unknown && !enhancing) {
+            gap(body,8);
+            full(body,button(logical==Keys.SHARED?"设置共享键动作":"使用共享键",MAP,false,()->{
+                if (logical==Keys.SHARED) chooseKey(Keys.SHARED);
+                else assignPhysical(Keys.SHARED);
+            }));
+        }
         if (learning!=0) full(body,link("取消识别",CLOSE,()->navigate(0)));
-        heading(body,"识别专用键");
-        description(body,"按一下遥控器上的 YouTube、Netflix 或其他键，核对设备名，再指定对应键位。识别记录仅适用于这台输入设备，所有应用共享。");
-        description(body,"手机可能保留主页、电源和助手键。红外键或系统没有传递的信号无法映射。若两个键的键码和扫描码完全相同，手机无法区分它们。");
+        if (voice || learning==0) {
+            gap(body,8);
+            full(body,button(voice?"重新测试语音键":"测试黑色语音键",TEST,false,()->startLearning(KeyEvent.KEYCODE_VOICE_ASSIST)));
+            if (voice) {
+                gap(body,8);
+                full(body,button("改用长按确认键",PLAY,false,()->remote.alternative(()->chooseKey(KeyEvent.KEYCODE_DPAD_CENTER))));
+                description(body,"若一直没有新信号，可用其他键启动手机语音，也可在设置里试用语音转文字。");
+            }
+        }
+        if (received && lastDevice!=null && !lastDevice.isVirtual()) {
+            gap(body,8);
+            if (eligible && profiles.pinned()) full(body,button("取消设备限定",REMOTE,false,()->{profiles.pin(null); render();}));
+            else full(body,button("仅使用这台设备",REMOTE,false,()->pin(lastDevice)));
+        } else if (!received && !voice) {
+            gap(body,8);
+            full(body,button("打开蓝牙设置",BLUETOOTH,false,()->settings(Settings.ACTION_BLUETOOTH_SETTINGS)));
+        }
         if (!RemoteService.connected) {
             gap(body,14);
             full(body,button("开启无障碍服务",MAP,true,this::explain));
         }
+        heading(body,"识别专用键");
+        description(body,"先按方向键确认能收到信号，再按 YouTube 或 Netflix。两键若都是 0 / 240，可点上方「专用键增强」。增强仅在指定的蓝牙遥控器上工作，部分固件不提供独立编号。");
+        description(body,"语音键可能被系统接管，或使用独立的蓝牙通道。此处仅检测按键，不读取遥控器麦克风。");
+    }
+
+    private void centered(LinearLayout panel,String label,int size,int color,boolean bold) {
+        TextView value=text(label,size,color,bold);
+        value.setGravity(Gravity.CENTER);
+        full(panel,value);
     }
 
     private void identify() {
@@ -453,16 +558,18 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
 
     private void assignPhysical(int target) {
         if (!Keys.external(lastDevice)) { toast("请使用外接遥控器识别，手机按键不能绑定为专用键"); return; }
-        String message=lastDevice.getName()+" 的信号（"+lastCode+" / "+lastScan+"）以后会按「"+Keys.label(target)+"」处理。";
-        int old=profiles.logical(lastDevice,lastCode,lastScan);
+        final KeySignal signal=last;
+        if (signal==null || signal.ambiguous()!=(target==Keys.SHARED)) return;
+        String message=lastDevice.getName()+" 的信号（"+signal.code+" / "+signal.scan+"）以后会按「"+Keys.label(target)+"」处理。";
+        if (signal.ambiguous()) message+="这台设备同一来源上报 0 / 240 的所有实体键都会触发相同动作，包括其他未知键。";
+        int old=profiles.logical(signal);
         if (old!=target && Keys.supported(old)) message+="原来识别为「"+Keys.label(old)+"」，同一信号只能指定一个键位。";
         if (!seenByService) message+="目前只有检测页收到了信号，仍需确认无障碍服务可接收。";
-        dialog("确认绑定此信号？").setMessage(message).setNegativeButton("取消",null).setPositiveButton("绑定",(d,i)->{
-            profiles.learn(lastDevice,lastCode,lastScan,target);
+        dialog(signal.ambiguous()?"使用共享键？":"确认绑定此信号？").setMessage(message).setNegativeButton("取消",null).setPositiveButton("绑定",(d,i)->{
+            profiles.learn(signal,target);
             chooseKey(target);
         }).show();
     }
-
 
     private void confirm(String title,String message,Runnable done) {
         dialog(title).setMessage(message).setNegativeButton("取消",null)

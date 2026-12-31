@@ -5,14 +5,17 @@ plugins {
 android {
     namespace 'dev.motedeck.remote'
     compileSdk 36
-    buildFeatures { buildConfig true }
+    buildFeatures {
+        buildConfig true
+        aidl true
+    }
 
     defaultConfig {
         applicationId 'dev.motedeck.remote'
         minSdk 26
         targetSdk 36
-        versionCode 3
-        versionName '2.0.1'
+        versionCode 4
+        versionName '2.1.0'
     }
 
     compileOptions {
@@ -24,11 +27,13 @@ android {
         release {
             minifyEnabled true
             shrinkResources true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 }
 
 dependencies {
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
     testImplementation 'junit:junit:4.13.2'
 }

@@ -11,12 +11,12 @@ final class Keys {
     private Keys() {}
 
     // These logical labels have no universal Android key codes. Learn them per input device.
-    static final int YOUTUBE = 10001, NETFLIX = 10002;
+    static final int YOUTUBE = 10001, NETFLIX = 10002, SHARED = 10003;
     static final int[] MAIN = { KEYCODE_DPAD_UP, KEYCODE_DPAD_DOWN, KEYCODE_DPAD_CENTER,
             KEYCODE_DPAD_LEFT, KEYCODE_DPAD_RIGHT, KEYCODE_BACK, KEYCODE_VOICE_ASSIST,
             KEYCODE_HOME, KEYCODE_VOLUME_MUTE, YOUTUBE, NETFLIX, KEYCODE_POWER, KEYCODE_TV_INPUT,
             KEYCODE_VOLUME_UP, KEYCODE_VOLUME_DOWN };
-    static final int[] EXTRA = { KEYCODE_MUTE, KEYCODE_MEDIA_PLAY_PAUSE, KEYCODE_MEDIA_NEXT, KEYCODE_MEDIA_PREVIOUS,
+    static final int[] EXTRA = { SHARED, KEYCODE_MUTE, KEYCODE_MEDIA_PLAY_PAUSE, KEYCODE_MEDIA_NEXT, KEYCODE_MEDIA_PREVIOUS,
             KEYCODE_CHANNEL_UP, KEYCODE_CHANNEL_DOWN, KEYCODE_MEDIA_PLAY, KEYCODE_MEDIA_PAUSE,
             KEYCODE_BUTTON_A, KEYCODE_BUTTON_B, KEYCODE_BUTTON_X, KEYCODE_BUTTON_Y,
             KEYCODE_BOOKMARK, KEYCODE_MENU, KEYCODE_PROG_RED, KEYCODE_PROG_GREEN,
@@ -57,6 +57,7 @@ final class Keys {
             case KEYCODE_POWER, KEYCODE_TV_POWER -> "电源键";
             case YOUTUBE -> "YouTube";
             case NETFLIX -> "Netflix";
+            case SHARED -> "共享键";
             case KEYCODE_UNKNOWN -> "未命名按键";
             case KEYCODE_DPAD_UP -> "上键";
             case KEYCODE_DPAD_DOWN -> "下键";
@@ -95,7 +96,12 @@ final class Keys {
         };
     }
 
-    static boolean needsLearning(int code) { return code == YOUTUBE || code == NETFLIX; }
+    static boolean needsLearning(int code) { return code == YOUTUBE || code == NETFLIX || code == SHARED; }
+
+    static boolean dedicated(int code) { return code==YOUTUBE || code==NETFLIX || code==KEYCODE_VOICE_ASSIST; }
+    static boolean directCandidate(KeyEvent e) {
+        return ConsumerDecoder.handlesScan(e.getScanCode());
+    }
 
     // Never learn typing, credential input, or the phone's software navigation buttons.
     static boolean detectable(KeyEvent e) {

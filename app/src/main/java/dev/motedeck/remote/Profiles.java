@@ -78,16 +78,18 @@ final class Profiles {
         return pinned() ? device.getDescriptor().equals(prefs.getString("device","")) : Keys.external(device);
     }
 
-    // Keep scan-code aliases on this phone. Two different remotes can report the same scan code.
-    private static String alias(InputDevice device,int code,int scan) {
-        return "deviceKey/"+device.getDescriptor()+"/"+code+"/"+scan;
+    String advanced() { return prefs.getString("remoteReader",null); }
+    void advanced(InputDevice device) {
+        prefs.edit().putString("remoteReader",device==null?null:device.getDescriptor())
+                .putString("remoteLabel",device==null?null:device.getName()).apply();
     }
-    int logical(InputDevice device,int code,int scan) {
-        if (device == null) return Keys.canonical(code);
-        return prefs.getInt(alias(device,code,scan),Keys.canonical(code));
+    int logical(KeySignal signal) {
+        if (signal==null) return KEYCODE_UNKNOWN;
+        return prefs.getInt(signal.alias(),Keys.canonical(signal.code));
     }
-    void learn(InputDevice device,int code,int scan,int target) {
-        prefs.edit().putInt(alias(device,code,scan),target).apply();
+    void learn(KeySignal signal,int target) {
+        if (signal.ambiguous() != (target==Keys.SHARED)) throw new IllegalArgumentException();
+        prefs.edit().putInt(signal.alias(),target).apply();
     }
     void forget(int target) {
         SharedPreferences.Editor e = prefs.edit();
@@ -100,7 +102,8 @@ final class Profiles {
     boolean learned(int target) {
         String prefix = "deviceKey/"+(pinned() ? prefs.getString("device","")+"/" : "");
         for (var pair : prefs.getAll().entrySet())
-            if (pair.getKey().startsWith(prefix) && Integer.valueOf(target).equals(pair.getValue())) return true;
+            if (pair.getKey().startsWith(prefix) && !KeySignal.legacy(pair.getKey())
+                    && Integer.valueOf(target).equals(pair.getValue())) return true;
         return false;
     }
 

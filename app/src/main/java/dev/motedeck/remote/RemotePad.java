@@ -111,6 +111,7 @@ final class RemotePad extends View {
     }
 
     private boolean lit(int key) {
+        if (selected==Keys.SHARED && pressed==KEYCODE_UNKNOWN && (key==Keys.YOUTUBE || key==Keys.NETFLIX)) return true;
         return key == (pressed == KEYCODE_UNKNOWN ? selected : pressed);
     }
 
