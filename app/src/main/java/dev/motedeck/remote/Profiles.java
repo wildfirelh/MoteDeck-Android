@@ -79,6 +79,16 @@ final class Profiles {
     }
 
     String advanced() { return prefs.getString("remoteReader",null); }
+    int voiceSignal(String descriptor) {
+        int signal=prefs.getInt("voiceSignal/"+descriptor,0);
+        return VoiceSignal.valid(signal)?signal:0;
+    }
+    void voiceSignal(String descriptor,int signal) {
+        if (descriptor==null || !descriptor.equals(advanced())) return;
+        String key="voiceSignal/"+descriptor;
+        if (signal==0) prefs.edit().remove(key).apply();
+        else if (VoiceSignal.valid(signal)) prefs.edit().putInt(key,signal).apply();
+    }
     void advanced(InputDevice device) {
         prefs.edit().putString("remoteReader",device==null?null:device.getDescriptor())
                 .putString("remoteLabel",device==null?null:device.getName()).apply();

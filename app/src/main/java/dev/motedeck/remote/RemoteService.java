@@ -30,8 +30,12 @@ public final class RemoteService extends AccessibilityService {
     // A system assistant can take focus before Shizuku delivers a voice event.
     // An explicit, time-limited test may retain just its result until the page resumes.
     static final class VoiceTest {
+        private static int sequence;
+        final int token=++sequence;
         final long until=SystemClock.uptimeMillis()+8000;
-        InputDevice hit;
+        InputDevice hit,device;
+        boolean probing;
+        int candidate;
         boolean active() { return SystemClock.uptimeMillis()<=until; }
     }
     static VoiceTest voiceTest;
@@ -51,7 +55,10 @@ public final class RemoteService extends AccessibilityService {
     private final SharedPreferences.OnSharedPreferenceChangeListener changed = (p,k) -> {
         cancel();
         if ("remoteReader".equals(k) || "device".equals(k) || "paused".equals(k))
-            handler.post(()->{ if (link!=null) link.refresh(); });
+            handler.post(()->{
+                if (link!=null) link.refresh();
+                StatusService.refresh(this);
+            });
     };
     private final BroadcastReceiver screenOff = new BroadcastReceiver() {
         @Override public void onReceive(Context c,Intent intent) {
@@ -82,6 +89,7 @@ public final class RemoteService extends AccessibilityService {
         foreground=null;
         connected=true;
         link.refresh();
+        StatusService.refresh(this);
         if (monitor!=null) monitor.statusChanged();
     }
 
@@ -137,7 +145,7 @@ public final class RemoteService extends AccessibilityService {
         if (!Keys.detectable(event)) return false;
         // The same physical button may also have an ordinary Android event. Only one
         // route may run mappings. The detector still shows an unmatched Android signal.
-        boolean direct=link.handles(device) && Keys.directCandidate(event);
+        boolean direct=link.directCandidate(device,event);
         if (monitor!=null && monitor.testing()) {
             monitor.detected(event,true);
             return Keys.external(device) && consume(deviceId,raw);
@@ -147,7 +155,7 @@ public final class RemoteService extends AccessibilityService {
         if (direct) {
             // Android may also deliver an ordinary voice key. Only take ownership if
             // a voice action is configured. Scan 240 can include unrelated controls.
-            return (scan==582 || scan==583) && profiles.configured(profiles.scope(pkg),KEYCODE_VOICE_ASSIST)
+            return scan!=VoiceSignal.UNKNOWN && profiles.configured(profiles.scope(pkg),KEYCODE_VOICE_ASSIST)
                     && consume(deviceId,raw);
         }
         int key=profiles.logical(new KeySignal(device.getDescriptor(),code,scan,event.getSource()));
@@ -169,6 +177,7 @@ public final class RemoteService extends AccessibilityService {
         if (!unlocked() || profiles.paused()) return;
         if (code==KEYCODE_VOICE_ASSIST && voiceTest!=null && voiceTest.active()) {
             voiceTest.hit=device;
+            voiceTest.candidate=0;
             if (monitor!=null) monitor.directDetected(device,code);
             return;
         }
@@ -282,6 +291,7 @@ public final class RemoteService extends AccessibilityService {
         voiceTest=null;
         if (link!=null) link.close();
         link=null;
+        StatusService.refresh(this);
         foreground=null;
         cancel();
         router.clear();

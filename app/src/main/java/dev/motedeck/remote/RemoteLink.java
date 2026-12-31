@@ -5,6 +5,7 @@ import android.content.pm.PackageManager;
 import android.hardware.input.InputManager;
 import android.os.*;
 import android.view.InputDevice;
+import android.view.KeyEvent;
 import rikka.shizuku.Shizuku;
 
 /** Main-thread lifetime of the opt-in reader. Never bind from the background without a saved opt-in. */
@@ -19,6 +20,7 @@ final class RemoteLink implements InputManager.InputDeviceListener {
     private final Runnable reconnect=this::refresh;
     private Connection session;
     private boolean closed;
+    private long bindAfter;
     private String status="未开启";
 
     RemoteLink(RemoteService owner,Profiles profiles) {
@@ -40,15 +42,34 @@ final class RemoteLink implements InputManager.InputDeviceListener {
     }
 
     private void report(String text) {
+        if (status.equals(text)) return;
         status=text;
+        StatusService.refresh(owner);
         if (RemoteService.monitor!=null) RemoteService.monitor.statusChanged();
     }
 
     String status() { return status; }
+    boolean ready() { return session!=null && session.ready; }
 
     boolean handles(InputDevice device) {
         return session!=null && session.ready && device!=null && session.id==device.getId()
                 && session.descriptor.equals(device.getDescriptor());
+    }
+
+    boolean directCandidate(InputDevice device,KeyEvent event) {
+        return handles(device) && (Keys.directCandidate(event) ||
+                event.getScanCode()==VoiceSignal.SEARCH && VoiceSignal.scan(session.learned)==VoiceSignal.SEARCH);
+    }
+
+    boolean probe(int token) {
+        if (session==null || !session.ready || !owner.unlocked() || profiles.paused()) return false;
+        try {
+            session.reader.probe(token);
+            return true;
+        } catch (RemoteException | RuntimeException unavailable) {
+            fail("检测连接已中断，请重新授权");
+            return false;
+        }
     }
 
     private void retry() {
@@ -79,7 +100,7 @@ final class RemoteLink implements InputManager.InputDeviceListener {
         String selected=profiles.advanced();
         if (selected==null) { disconnect(); report("未开启"); return; }
         if (!owner.unlocked() || profiles.paused()) { suspend(); return; }
-        if (!authorized()) { disconnect(); report("请启动 Shizuku 并授权"); return; }
+        if (!authorized()) { disconnect(); report("请启动 MonetSU 或 Shizuku 并授权"); return; }
         InputDevice found=null;
         for (int id:inputs.getInputDeviceIds()) {
             InputDevice d=inputs.getInputDevice(id);
@@ -92,6 +113,14 @@ final class RemoteLink implements InputManager.InputDeviceListener {
         if (session!=null && session.id==found.getId() && selected.equals(session.descriptor)) return;
         disconnect();
         report("正在连接遥控器…");
+        // The previous UserService may still be delivering its binder death.
+        // Don't let that callback tear down a new session for the same component.
+        long remaining=bindAfter-SystemClock.uptimeMillis();
+        if (remaining>0) {
+            main.removeCallbacks(reconnect);
+            main.postDelayed(reconnect,remaining);
+            return;
+        }
         Connection c=new Connection(found);
         session=c;
         try {
@@ -99,19 +128,25 @@ final class RemoteLink implements InputManager.InputDeviceListener {
             main.postDelayed(()->{
                 if (session==c && !c.ready) fail("连接超时，请重试");
             },9000);
-        } catch (RuntimeException denied) { fail("连接失败，请检查 Shizuku 授权"); }
+        } catch (RuntimeException denied) { fail("连接失败，请检查增强授权"); }
     }
     private void fail(String message) { disconnect(); report(message); }
     private void disconnect() {
         Connection c=session;
         session=null;
         if (c==null) return;
+        if (RemoteService.voiceTest!=null) {
+            RemoteService.voiceTest.probing=false;
+            RemoteService.voiceTest.candidate=0;
+            RemoteService.voiceTest.device=null;
+        }
         owner.cancelDirect();
         try {
             if (c.reader!=null) c.reader.stop();
         } catch (RemoteException | RuntimeException ignored) {}
         try { Shizuku.unbindUserService(args,c,true); }
         catch (RuntimeException ignored) {}
+        bindAfter=SystemClock.uptimeMillis()+500;
     }
     void suspend() {
         main.removeCallbacks(reconnect);
@@ -131,9 +166,14 @@ final class RemoteLink implements InputManager.InputDeviceListener {
     private final class Connection implements ServiceConnection {
         final int id;
         final String descriptor;
+        final int learned;
         boolean ready;
         IRemoteReader reader;
-        Connection(InputDevice device) { id=device.getId(); descriptor=device.getDescriptor(); }
+        Connection(InputDevice device) {
+            id=device.getId();
+            descriptor=device.getDescriptor();
+            learned=profiles.voiceSignal(descriptor);
+        }
 
         final IRemoteListener listener=new IRemoteListener.Stub() {
             public void state(int value) {
@@ -146,6 +186,19 @@ final class RemoteLink implements InputManager.InputDeviceListener {
                 });
             }
             public void cancel() { main.post(()->{ if (session==Connection.this) owner.cancelDirect(); }); }
+            public void candidate(int token,int signal) {
+                if (signal!=-1 && !VoiceSignal.valid(signal)) return;
+                main.post(()->{
+                    RemoteService.VoiceTest test=RemoteService.voiceTest;
+                    if (session!=Connection.this || test==null || token!=test.token || !test.probing ||
+                            !test.active() || test.hit!=null || test.candidate!=0 || !owner.unlocked() || profiles.paused()) return;
+                    InputDevice device=inputs.getInputDevice(id);
+                    if (!handles(device) || !profiles.accepts(device) || !descriptor.equals(profiles.advanced())) return;
+                    test.device=device;
+                    test.candidate=signal;
+                    if (RemoteService.monitor!=null) RemoteService.monitor.statusChanged();
+                });
+            }
             public void key(int code,boolean down) {
                 if (!Keys.dedicated(code)) return;
                 main.post(()->{
@@ -161,11 +214,11 @@ final class RemoteLink implements InputManager.InputDeviceListener {
             if (session!=this) return;
             try {
                 reader=IRemoteReader.Stub.asInterface(binder);
-                reader.monitor(descriptor,listener);
+                reader.monitor(descriptor,listener,learned);
             } catch (RemoteException | RuntimeException unavailable) { fail("无法读取专用键，请重试"); }
         }
         @Override public void onServiceDisconnected(ComponentName name) {
-            if (session==this) fail("Shizuku 已断开");
+            if (session==this) fail("授权服务已断开");
         }
     }
 }

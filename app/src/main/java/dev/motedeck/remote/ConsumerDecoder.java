@@ -2,12 +2,13 @@ package dev.motedeck.remote;
 
 import static android.view.KeyEvent.KEYCODE_VOICE_ASSIST;
 
+import java.util.function.IntConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Decodes numeric getevent -t output from one pre-verified Chromecast node.
- * Only the three supported logical keys survive parsing. Never pass a combined device stream.
+ * Only the three supported logical keys are actionable. Never pass a combined device stream.
  */
 final class ConsumerDecoder {
     interface Sink { void onSignal(int key, boolean down); }
@@ -27,13 +28,18 @@ final class ConsumerDecoder {
     // Track physical sources independently. An unlabelled release can only close one
     // unambiguous KEY_UNKNOWN press, never an explicit voice key.
     private static final int YT = 1, NF = 2, VOICE_SCAN = 4, VOICE_COMMAND = 8, ASSISTANT = 16;
-    private static final int UNKNOWN_SOURCES = YT | NF | VOICE_SCAN;
-    private static final int VOICE_SOURCES = VOICE_SCAN | VOICE_COMMAND | ASSISTANT;
-    private static final int OTHER = -1;
+    private static final int LEARNED = 32;
+    private static final int VOICE_SOURCES = VOICE_SCAN | VOICE_COMMAND | ASSISTANT | LEARNED;
+    private static final int OTHER_PAGE = -1, EMPTY_SCAN = -2;
 
     private final Sink sink;
     private final Runnable onCancel;
+    private final IntConsumer candidate;
+    private final int learnedSignal, unknownSources;
     private final int[] edges = new int[MAX_FRAME];
+    private final int[] pending = new int[MAX_FRAME];
+    private int pendingCount, unknownProbe;
+    private boolean searchProbe;
     private int held, staged, scan, count, lines;
     private long start;
     private boolean dropping;
@@ -41,8 +47,16 @@ final class ConsumerDecoder {
     ConsumerDecoder(Sink sink) { this(sink, () -> {}); }
 
     ConsumerDecoder(Sink sink, Runnable onCancel) {
+        this(sink, onCancel, 0, ignored -> {});
+    }
+
+    ConsumerDecoder(Sink sink, Runnable onCancel, int learnedSignal, IntConsumer candidate) {
         this.sink = sink;
         this.onCancel = onCancel;
+        this.candidate = candidate;
+        this.learnedSignal = VoiceSignal.valid(learnedSignal) ? learnedSignal : 0;
+        unknownSources = YT | NF | VOICE_SCAN
+                | (VoiceSignal.scan(this.learnedSignal) == KEY_UNKNOWN ? LEARNED : 0);
     }
 
     void accept(String line) {
@@ -78,38 +92,45 @@ final class ConsumerDecoder {
             // SYN_DROPPED invalidates the current packet and all events up to the next report.
             drop();
         } else if (type == EV_MSC && code == MSC_SCAN && scan == 0) {
-            scan = switch (value) {
-                case 0x000c0077 -> YT;
-                case 0x000c0078 -> NF;
-                // Linux HID Consumer Voice Command (drivers/hid/hid-input.c, usage 0xcf).
-                case 0x000c00cf -> VOICE_SCAN;
-                default -> OTHER;
-            };
+            // Never accept keyboard-page usages, even if their low bits match.
+            if (value == 0 || value == 0x000c0000) scan = EMPTY_SCAN;
+            else scan = (value >>> 16) == 0x000c ? value & 0xffff : OTHER_PAGE;
         } else if (type == EV_KEY) {
-            int source = scan;
+            int usage = scan;
             scan = 0;
-            if (value == 0 || value == 1) key(code, source, value == 1);
+            if (value == 0 || value == 1) key(code, usage, value == 1);
             else if (value != 2) drop(); // Kernel repeat is not a second press.
         } else if (scan != 0) {
             drop(); // MSC_SCAN applies only to the immediately following EV_KEY.
         }
     }
 
-    private void key(int code, int source, boolean down) {
+    private void key(int code, int usage, boolean down) {
+        int source;
         if (code == KEY_UNKNOWN) {
-            if (source == OTHER) return;
-            if (source == 0) {
-                if (down) return;
-                source = staged & UNKNOWN_SOURCES;
-                if (source == 0) return;
-                if (Integer.bitCount(source) != 1) {
-                    drop();
+            source = unknownSource(usage, down);
+            if (source == 0) return;
+        } else if (code == KEY_VOICECOMMAND || code == KEY_ASSISTANT) {
+            if (usage == 0x77 || usage == 0x78) return;
+            source = code == KEY_VOICECOMMAND ? VOICE_COMMAND : ASSISTANT;
+        } else if (code == VoiceSignal.SEARCH) {
+            if (usage != 0 && usage != VoiceSignal.AC_SEARCH) return;
+            int signal = (code << 16) | usage;
+            if (down) {
+                if (searchProbe || (VoiceSignal.scan(learnedSignal) == code && (staged & LEARNED) != 0)) return;
+                // Some remotes only include AC Search on the first press. Both
+                // forms deliver the same Android search scan for this remote.
+                if (VoiceSignal.scan(learnedSignal) != code) {
+                    searchProbe = true;
+                    pending[pendingCount++] = signal;
                     return;
                 }
+            } else {
+                searchProbe = false;
+                // A search release without MSC must not end a learned KEY_UNKNOWN hold.
+                if (VoiceSignal.scan(learnedSignal) != code) return;
             }
-        } else if (code == KEY_VOICECOMMAND || code == KEY_ASSISTANT) {
-            if (source == YT || source == NF) return;
-            source = code == KEY_VOICECOMMAND ? VOICE_COMMAND : ASSISTANT;
+            source = LEARNED;
         } else {
             return;
         }
@@ -121,11 +142,48 @@ final class ConsumerDecoder {
         edges[count++] = down ? logical : -logical;
     }
 
+    private int unknownSource(int usage, boolean down) {
+        switch (usage) {
+            case OTHER_PAGE: return 0;
+            case 0x77: return YT;
+            case 0x78: return NF;
+            // Voice Command and AL Context-aware Desktop Assistant.
+            case 0x00cf, 0x01cb: return VOICE_SCAN;
+            case 0, EMPTY_SCAN:
+                int active = staged & unknownSources;
+                if (down) {
+                    if (active == 0 && unknownProbe == 0) {
+                        unknownProbe = -1; // Diagnostic only. There is no reproducible ID to bind.
+                        pending[pendingCount++] = -1;
+                    }
+                    return 0;
+                }
+                if (Integer.bitCount(active) + (unknownProbe == 0 ? 0 : 1) > 1) {
+                    drop();
+                    return 0;
+                }
+                unknownProbe = 0;
+                return active;
+            default:
+                int signal = (KEY_UNKNOWN << 16) | usage;
+                if (!VoiceSignal.valid(signal)) return 0;
+                if (signal == learnedSignal) return LEARNED;
+                if (down && unknownProbe == 0) {
+                    unknownProbe = signal;
+                    pending[pendingCount++] = signal;
+                } else if (!down && unknownProbe == signal) {
+                    unknownProbe = 0;
+                }
+                return 0;
+        }
+    }
+
     private void commit() {
         held = staged;
-        int size = count;
-        count = lines = 0;
+        int size = count, probes = pendingCount;
+        count = lines = pendingCount = 0;
         for (int i = 0; i < size; i++) sink.onSignal(Math.abs(edges[i]), edges[i] > 0);
+        for (int i = 0; i < probes; i++) candidate.accept(pending[i]);
     }
 
     private void drop() {
@@ -137,6 +195,8 @@ final class ConsumerDecoder {
     void cancel() {
         boolean active = held != 0;
         held = staged = scan = count = lines = 0;
+        pendingCount = unknownProbe = 0;
+        searchProbe = false;
         dropping = false;
         if (active) onCancel.run();
     }

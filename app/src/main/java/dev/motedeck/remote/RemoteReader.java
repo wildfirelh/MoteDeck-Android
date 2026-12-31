@@ -2,6 +2,7 @@ package dev.motedeck.remote;
 
 import android.os.IBinder;
 import android.os.RemoteException;
+import android.os.SystemClock;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 
@@ -14,10 +15,10 @@ public final class RemoteReader extends IRemoteReader.Stub {
     private Session current;
     public RemoteReader() {}
 
-    @Override public synchronized void monitor(String descriptor,IRemoteListener listener) {
+    @Override public synchronized void monitor(String descriptor,IRemoteListener listener,int learned) {
         stop();
         if (listener==null || descriptor==null || !descriptor.matches("[0-9a-fA-F]{40}")) return;
-        Session session=new Session(descriptor,listener);
+        Session session=new Session(descriptor,listener,learned);
         current=session;
         try {
             listener.asBinder().linkToDeath(session,0);
@@ -28,18 +29,39 @@ public final class RemoteReader extends IRemoteReader.Stub {
         if (current!=null) current.closeSession();
         current=null;
     }
+    @Override public synchronized void probe(int token) {
+        if (current!=null) current.probe(token);
+    }
     @Override public void destroy() { stop(); System.exit(0); }
 
     private static final class Session extends Thread implements IBinder.DeathRecipient {
         final String descriptor;
         final IRemoteListener listener;
+        final int learned;
+        private int probeToken;
+        private long probeUntil;
         private volatile boolean closed;
         private Process child;
 
-        Session(String descriptor,IRemoteListener listener) {
+        Session(String descriptor,IRemoteListener listener,int learned) {
             super("ChromecastKeys");
             this.descriptor=descriptor;
             this.listener=listener;
+            this.learned=VoiceSignal.valid(learned)?learned:0;
+        }
+
+        synchronized void probe(int token) {
+            probeToken=token;
+            probeUntil=SystemClock.uptimeMillis()+8000;
+        }
+
+        private synchronized void candidate(int signal) {
+            if (closed || probeToken==0 || SystemClock.uptimeMillis()>probeUntil) return;
+            if (signal!=-1 && !VoiceSignal.valid(signal)) return;
+            int token=probeToken;
+            probeToken=0;
+            try { listener.candidate(token,signal); }
+            catch (RemoteException gone) { closeSession(); }
         }
 
         @Override public void binderDied() { closeSession(); }
@@ -95,7 +117,7 @@ public final class RemoteReader extends IRemoteReader.Stub {
                 status=CLOSED;
                 try (BufferedReader events=startProcess("/system/bin/getevent","-t",path)) {
                     if (!stillSelected(path)) return;
-                    ConsumerDecoder decoder=new ConsumerDecoder(this::key,this::cancelKeys);
+                    ConsumerDecoder decoder=new ConsumerDecoder(this::key,this::cancelKeys,learned,this::candidate);
                     if (!closed) listener.state(READY);
                     String line;
                     while (!closed && (line=events.readLine())!=null) decoder.accept(line);

@@ -4,4 +4,5 @@ oneway interface IRemoteListener {
     void state(int status);
     void key(int logical, boolean down);
     void cancel();
+    void candidate(int token, int signal);
 }

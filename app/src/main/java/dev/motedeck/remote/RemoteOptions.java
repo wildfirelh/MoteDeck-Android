@@ -2,6 +2,7 @@ package dev.motedeck.remote;
 
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.ActivityNotFoundException;
 import android.net.Uri;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -33,13 +34,16 @@ final class RemoteOptions {
         String status=active?profiles.prefs.getString("remoteLabel","遥控器")+" · "+
                 (link==null?"请开启无障碍服务":link.status()):"尝试分开 YouTube 和 Netflix，检测黑色语音键";
         LinearLayout card=ui.card();
-        ui.full(card,ui.item(REMOTE,active?"专用键增强已开启":"专用键增强 · Shizuku",status,()->menu(device)));
+        ui.full(card,ui.item(REMOTE,"专用键增强", "MonetSU / Shizuku · "+status,()->menu(device)));
         ui.full(body,card);
     }
 
     private void menu(InputDevice device) {
         if (profiles.advanced()==null) { enable(device); return; }
-        String[] actions={"重新连接或授权","改用刚检测到的遥控器","关闭专用键增强","查看设置说明"};
+        String descriptor=profiles.advanced();
+        String[] actions=profiles.voiceSignal(descriptor)!=0
+                ? new String[]{"重新连接或授权","改用刚检测到的遥控器","关闭专用键增强","打开 MonetSU / Shizuku","清除增强识别的语音键"}
+                : new String[]{"重新连接或授权","改用刚检测到的遥控器","关闭专用键增强","打开 MonetSU / Shizuku"};
         ui.dialog("专用键增强").setItems(actions,(d,i)->{
             if (i==0) {
                 for (int id:InputDevice.getDeviceIds()) {
@@ -54,22 +58,34 @@ final class RemoteOptions {
             else if (i==2) {
                 profiles.advanced(null);
                 refresh.run();
-                ui.toast("已停用，系统授权可在 Shizuku 中撤销");
-            } else guide();
+                ui.toast("已停用，可在授权工具中撤销权限");
+            } else if (i==3) guide();
+            else ui.dialog("清除这台遥控器的增强语音键？").setMessage("保留按键动作和标准语音键识别。")
+                    .setNegativeButton("取消",null).setPositiveButton("清除",(dialog,which)->{
+                        profiles.voiceSignal(descriptor,0);
+                        if (RemoteService.link!=null) RemoteService.link.reconnect();
+                        refresh.run();
+                    }).show();
         }).setNegativeButton("取消",null).show();
     }
 
     private void guide() {
-        ui.dialog("设置 Shizuku").setMessage("1. 安装 Shizuku 13 或更高版本，按官方指南用无线调试配对并启动。手机重启后需重新启动 Shizuku。\n\n2. 回到按键检测，按一下遥控器方向键，再点「专用键增强」并授权。\n\n3. 等待连接后逐个按 YouTube、Netflix 和黑色语音键。只有显示「Shizuku 已识别」才表示收到了对应信号。")
-                .setNegativeButton("关闭",null).setNeutralButton("官方指南",(d,i)->{
-                    try {
-                        ui.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://shizuku.rikka.app/zh-hans/guide/setup/")));
-                    } catch (android.content.ActivityNotFoundException e) { ui.toast("请访问 shizuku.rikka.app"); }
-                }).setPositiveButton("打开 Shizuku",(d,i)->{
-                    Intent start=ui.getPackageManager().getLaunchIntentForPackage("moe.shizuku.privileged.api");
-                    if (start!=null) ui.startActivity(start);
-                    else ui.toast("未找到 Shizuku，请先从官网安装");
-                }).show();
+        ui.dialog("MonetSU / Shizuku").setMessage("1. 任选一个工具，用无线调试启动 ADB 模式。MonetSU 使用兼容 Shizuku 的授权接口，手机重启后请检查服务是否运行。\n\n2. 在「按键检测」按一下遥控器方向键，再点「专用键增强」授权。\n\n3. 显示已连接后，分别按两颗视频键，再点「测试黑色语音键」。")
+                .setNegativeButton("关闭",null)
+                .setNeutralButton("打开 Shizuku",(d,i)->openManager("moe.shizuku.privileged.api","Shizuku"))
+                .setPositiveButton("打开 MonetSU",(d,i)->openManager("com.monetcarlos.monetsu","MonetSU")).show();
+    }
+
+    private void openManager(String pkg,String name) {
+        try {
+            Intent start=ui.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (start!=null) { ui.startActivity(start); return; }
+            if (name.equals("Shizuku")) {
+                ui.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://shizuku.rikka.app/zh-hans/guide/setup/")));
+                return;
+            }
+        } catch (ActivityNotFoundException | SecurityException ignored) {}
+        ui.toast("未找到 "+name+"，请检查安装或从桌面打开");
     }
 
     private void enable(InputDevice device) {
@@ -81,7 +97,7 @@ final class RemoteOptions {
             return;
         }
         String name=device.getName();
-        ui.dialog("为「"+name+"」开启增强？").setMessage("请确认这是你的 Chromecast 蓝牙遥控器。Shizuku 会授予此应用 ADB 级权限，权限范围较大。\n\n此功能在本机读取输入设备信息和这台遥控器的按键流，仅转发两颗视频键和语音键的匹配信号，不记录或上传。暂停映射、锁屏或关闭增强会停止读取。系统仍可能接管语音键。")
+        ui.dialog("为「"+name+"」开启增强？").setMessage("请确认这是你的 Chromecast 蓝牙遥控器。MonetSU 或 Shizuku 会授予此应用 ADB 级权限，权限范围较大。\n\n此功能在本机读取输入设备信息和这台遥控器的按键流，仅转发两颗视频键和语音键的匹配信号。主动测试语音键时，8 秒内还可传回一个候选编号，手动确认后只在本机保存。暂停映射、锁屏或关闭增强会停止读取。系统仍可能接管语音键。")
                 .setNegativeButton("取消",null).setNeutralButton("设置说明",(d,i)->guide())
                 .setPositiveButton("继续",(d,i)->authorize(device)).show();
     }
@@ -91,11 +107,11 @@ final class RemoteOptions {
             if (!Shizuku.pingBinder() || Shizuku.getVersion()<13) { guide(); return; }
             if (RemoteLink.authorized()) { activate(device); return; }
             if (Shizuku.checkSelfPermission()==PackageManager.PERMISSION_GRANTED) {
-                ui.toast("请用无线调试或 ADB 启动 Shizuku");
+                ui.toast("请用无线调试启动 MonetSU 或 Shizuku 的 ADB 模式");
                 return;
             }
             if (Shizuku.shouldShowRequestPermissionRationale()) {
-                ui.toast("请到 Shizuku 的应用管理中允许 MoteDeck");
+                ui.toast("请到 MonetSU 或 Shizuku 中允许 MoteDeck");
                 return;
             }
             pending=device;

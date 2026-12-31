@@ -4,9 +4,9 @@
 
 **[下载安装包](https://github.com/wildfirelh/MoteDeck-Android/releases/latest)**　·　[版本和校验文件](https://github.com/wildfirelh/MoteDeck-Android/releases)
 
-GitHub 连接困难时，可从 [镜像一](https://gh-proxy.com/https://github.com/wildfirelh/MoteDeck-Android/releases/download/v2.1.0/MoteDeck-Android-2.1.0.apk)、[镜像二](https://ghproxy.net/https://github.com/wildfirelh/MoteDeck-Android/releases/download/v2.1.0/MoteDeck-Android-2.1.0.apk) 或 [镜像三](https://gh-proxy.org/https://github.com/wildfirelh/MoteDeck-Android/releases/download/v2.1.0/MoteDeck-Android-2.1.0.apk) 下载 2.1.0。首次安装前请核对 APK 的 SHA-256。
+GitHub 连接困难时，可从 [镜像一](https://gh-proxy.com/https://github.com/wildfirelh/MoteDeck-Android/releases/download/v2.2.0/MoteDeck-Android-2.2.0.apk)、[镜像二](https://ghproxy.net/https://github.com/wildfirelh/MoteDeck-Android/releases/download/v2.2.0/MoteDeck-Android-2.2.0.apk) 或 [镜像三](https://gh-proxy.org/https://github.com/wildfirelh/MoteDeck-Android/releases/download/v2.2.0/MoteDeck-Android-2.2.0.apk) 下载 2.2.0。三个链接对应同一个 APK，任选一个即可。首次安装前请核对 APK 的 SHA-256。
 
-`d4efacbe722c4d208e0f35562c3efc1dae11a849bd71da91c2b8a608ea6224b1`
+`3ac8e046eaf8bd600b908464e78b8bd2b59e1ef2b9793d73fb133ab9e8da75b0`
 
 <p>
 <img src="docs/mapping.png" width="31%" alt="点选键位，分别设置单击、双击和长按">
@@ -24,17 +24,38 @@ GitHub 连接困难时，可从 [镜像一](https://gh-proxy.com/https://github.
 
 部分手机会限制手动安装应用的无障碍设置。开关灰色时，请先核实安装包来源，参阅 [Android 受限制的设置说明](https://support.google.com/android/answer/12623953?hl=zh-Hans)。
 
+## 常驻通知与快捷开关
+
+1. 打开「设置 → 后台运行 → 常驻通知」，阅读说明并允许通知。展开通知可暂停、恢复按键映射或关闭常驻。点通知正文回到设置。
+2. 点「添加快捷开关」。若系统没有弹出添加窗口，下拉控制中心，点编辑，把 MoteDeck 拖到常用位置。轻点开关暂停或恢复映射，长按进入设置。无障碍未连接时，轻点也会打开设置。
+3. 常驻默认关闭。打开后，前台服务持续显示连接状态，在重启解锁或覆盖升级后尝试恢复。关闭常驻不影响映射。仅添加快捷开关无法保证进程常驻。强行停止、省电策略和厂商后台限制都可能中断服务。若频繁断开，可从「应用详情」检查自启动和电池限制。
+
+<p>
+<img src="docs/background.png" width="31%" alt="设置页的后台运行开关">
+<img src="docs/notification.png" width="31%" alt="在常驻通知暂停映射和关闭常驻">
+<img src="docs/tile.png" width="31%" alt="Android 16 快捷设置中的 MoteDeck 开关">
+</p>
+
+常驻和快捷开关的功能分工参考 [GKD 的状态服务](https://github.com/gkd-kit/gkd/blob/301e7e0a2aeb6ede954dcb93dbf53e56ae45a57d/gkd-app/src/androidMain/kotlin/li/gkd/app/service/StatusService.kt) 和 [快捷设置服务](https://github.com/gkd-kit/gkd/blob/301e7e0a2aeb6ede954dcb93dbf53e56ae45a57d/gkd-app/src/androidMain/kotlin/li/gkd/app/service/GkdTileService.kt)，使用本项目的 Java 代码独立实现。常驻不代替无障碍服务，也不会自动启动 MonetSU 或 Shizuku。
+
 ## YouTube 和 Netflix 都显示 0 / 240 时
 
 这表示 Android 把两个信号都交给应用作为未知键。2.1.0 不再沿用旧版对 0 / 240 的猜测，之前给 YouTube、Netflix 各自设置的动作仍保留。普通模式可点「使用共享键」，给两颗键共同设置单击、双击和长按。同一设备、同一来源的其他 0 / 240 信号也会触发这些动作。
 
-**可选的 Shizuku 专用键增强**默认关闭。普通按键和抖音翻页不需要 Shizuku。需要区分这两个键时，可按以下步骤尝试。
+**专用键增强**默认关闭。普通按键和抖音翻页无需额外授权工具。需要区分这两个键时，可按以下步骤尝试。
 
-1. 安装 [Shizuku 13 或更高版本](https://shizuku.rikka.app/zh-hans/download/)，按[官方指南](https://shizuku.rikka.app/zh-hans/guide/setup/)用无线调试配对并启动。无线调试需 Android 11 或更高版本，手机重启后需重新启动 Shizuku。本功能使用 ADB 模式。
+1. 在已安装的 MonetSU 中启动兼容 Shizuku 的 ADB 服务，或使用 [Shizuku 13 或更高版本](https://shizuku.rikka.app/zh-hans/download/)，按[官方指南](https://shizuku.rikka.app/zh-hans/guide/setup/)用无线调试配对并启动。无线调试需 Android 11 或更高版本，手机重启后请检查授权服务是否运行。只需启动其中一个工具。本功能要求 ADB 模式。
 2. 确认 MoteDeck 无障碍服务已开启且映射未暂停。进入「按键检测」，按一下遥控器方向键。核实显示的是要控制的蓝牙遥控器。
-3. 点「专用键增强 · Shizuku」，阅读说明后授权。Shizuku 会授予应用较高的 ADB 权限，请先核实安装包来源。如果设备名称不对，请取消。
-4. 显示已连接后，依次按 YouTube 和 Netflix。两次都显示「Shizuku 已识别」且名称不同，才表示可以独立配置。点「设置动作」或返回映射页，选择目标应用，给两键分别设动作。增强连接时，此遥控器的 0 / 240 共享动作停用。
-5. 点「测试黑色语音键」，在 8 秒内按键并松开。若系统助手弹出，返回检测页查看结果。即使收到独立按键信号，系统也可能同时执行助手操作。若没有信号，可点「改用长按确认键」，选择手机语音转文字或系统助手。设置长按后别忘了根据需要设置单击。
+3. 点「专用键增强」下标有 MonetSU / Shizuku 的卡片，阅读说明后授权。两种工具均可授予应用较高的 ADB 权限，请先核实安装包来源。如果设备名称不对，请取消。
+4. 显示已连接后，依次按 YouTube 和 Netflix。两次都显示「增强已识别」且名称不同，才表示可以独立配置。点「设置动作」或返回映射页，选择目标应用，给两键分别设动作。增强连接时，此遥控器的 0 / 240 共享动作停用。
+5. 等待增强已连接，点「测试黑色语音键」。8 秒内只按这颗黑键并松开。短按和长按可以分两轮测试。若系统助手弹出，返回检测页查看结果。
+
+### 黑色语音键怎么判断
+
+- 显示「语音助手」时，可进入动作设置。系统可能同时启动助手。
+- 显示「发现候选信号」时，确认只按了黑键，点「绑定为黑色语音键」。每台遥控器可保存一个增强语音键编号。若与搜索键共用信号，搜索键也会被识别为语音键。在「专用键增强」菜单中可以清除。[查看候选信号示例](docs/voice.png)
+- 显示「增强检测未连通」时，检查授权工具、无障碍服务、映射是否暂停和遥控器连接，等到增强已连接后重新测试。
+- 已连接却没有可用信号，或 240 没有独立编号时，无法可靠地区分。可点「改用长按确认键」启动手机语音转文字或系统助手。设置长按后别忘了按需设置单击。
 
 <p>
 <img src="docs/shared.png" width="31%" alt="普通模式下，两键都为 0 / 240">
@@ -42,11 +63,11 @@ GitHub 连接困难时，可从 [镜像一](https://gh-proxy.com/https://github.
 <img src="docs/netflix.png" width="31%" alt="增强模式识别到 Netflix">
 </p>
 
-这些截图来自模拟蓝牙输入测试。增强功能根据 [Windows 版记录的遥控器编号](https://github.com/HZDavy/MoteDeck/blob/main/apps/windows/motedeck/src/motedeck/remote_layout.py#L171-L179)，识别 Linux 240 搭配 HID Consumer 0x77、0x78 的事件。语音键支持 Linux 582、583 以及 240 搭配 0xCF 的事件。实际固件可能使用其他信号。只通过专用蓝牙语音通道发送的指令不在识别范围内，MoteDeck 不接收遥控器的麦克风音频。
+这些截图来自模拟蓝牙输入测试。增强功能根据 [Windows 版记录的遥控器编号](https://github.com/HZDavy/MoteDeck/blob/main/apps/windows/motedeck/src/motedeck/remote_layout.py#L171-L179)，识别 Linux 240 搭配 HID Consumer 0x77、0x78 的事件。语音键支持 Linux 582、583 以及 240 搭配 0xCF 或 0x1CB 的事件。增强测试还可手动确认搜索键 217 或带特定 HID Consumer 编号的 240。实际固件可能使用其他信号。[Windows 版还使用独立的蓝牙语音通道](https://github.com/HZDavy/MoteDeck/blob/main/apps/windows/motedeck/src/motedeck/chromecast_device_windows.py#L217-L245)，[Android 蓝牙服务对该通道的访问设有限制](https://android.googlesource.com/platform/packages/modules/Bluetooth/+/refs/heads/main/android/app/src/com/android/bluetooth/gatt/GattService.java#2936)。如果黑键只走这一通道，授权工具无法保证按键可用。MoteDeck 不接收遥控器的麦克风音频。
 
-若提示找不到唯一设备、读取中断或仍只显示同码信号，确认 Shizuku 正在运行并核对所选遥控器。点「专用键增强已开启 → 重新连接或授权」可重试。手机系统可能限制读取，或没有保留独立编号。可在同一菜单关闭增强，改用共享键。
+若提示找不到唯一设备、读取中断或仍只显示同码信号，确认 MonetSU 或 Shizuku 正在运行并核对所选遥控器。点「专用键增强 → 重新连接或授权」可重试。手机系统可能限制读取，或没有保留独立编号。可在同一菜单关闭增强，改用共享键。
 
-增强模式在本机通过 [Shizuku API](https://github.com/RikkaApps/Shizuku-API) 检查输入设备元数据，匹配唯一的指定蓝牙设备，只从该设备节点读取按键流。仅转发匹配的三种专用键信号，不记录原始按键或上传设备信息。暂停映射、锁屏、关闭增强或断开设备后停止读取。可在 Shizuku 的应用管理中撤销授权。[Shizuku API 许可](app/src/main/assets/Shizuku-API-LICENSE.txt)
+增强模式在本机通过 [Shizuku API](https://github.com/RikkaApps/Shizuku-API) 检查输入设备元数据，匹配唯一的指定蓝牙设备，只从该设备节点读取按键流。平时只转发匹配的三种专用键信号。用户主动测试黑色语音键时，8 秒内还可返回一个候选编号或缺少编号的提示。手动确认的编号仅保存在本机。不记录原始按键或上传设备信息。暂停映射、锁屏、关闭增强或断开设备后停止读取。可在授权工具中撤销授权。[Shizuku API 许可](app/src/main/assets/Shizuku-API-LICENSE.txt)
 
 ## 自定义遥控器
 
@@ -100,8 +121,8 @@ GitHub 连接困难时，可从 [镜像一](https://gh-proxy.com/https://github.
 
 维护者在 Windows 上使用 PowerShell 7.2+，设置 ANDROID_HOME 并将 JDK 的 bin 加入 PATH。修改 app/build.gradle 中的 versionCode 与 versionName，更新 release-notes.txt，运行 `.\build-apk.ps1`。脚本生成 dist 下的 APK、SHA-256 校验文件与根目录的签名 update.json。首次构建会在用户目录的 .android/motedeck-local 下生成密钥，密码由 Windows DPAPI 保护。覆盖升级需要原始签名。不要提交私钥或密码。
 
-发布时将 APK、校验文件和 update.json 一起放到对应标签的 GitHub Release，例如标签 `v2.1.0` 和文件 `MoteDeck-Android-2.1.0.apk`。设为最新正式版，确认下载可用后，再将同一份 update.json 发布到 main，并更新文首的镜像链接和摘要。自行分发请修改 ReleaseSources.java 的仓库地址，并使用独立的应用 ID 和签名。
+发布时将 APK、校验文件和 update.json 一起放到对应标签的 GitHub Release，例如标签 `v2.2.0` 和文件 `MoteDeck-Android-2.2.0.apk`。设为最新正式版，确认下载可用后，再将同一份 update.json 发布到 main，并更新文首的镜像链接和摘要。自行分发请修改 ReleaseSources.java 的仓库地址，并使用独立的应用 ID 和签名。
 
 若发布后 jsDelivr 仍提供旧清单，可用 [jsDelivr 的缓存刷新工具](https://www.jsdelivr.com/tools/purge) 刷新 `https://cdn.jsdelivr.net/gh/wildfirelh/MoteDeck-Android@main/update.json`。在镜像上抽查签名清单和 APK 是否与发布附件一致。
 
-测试覆盖 59 项单元测试，以及 Android 16 模拟器上的外接输入、触控、配置导入导出和从 2.0.0 经镜像下载并升级到 2.0.1 的流程。2.1.0 已使用 Shizuku 13.6、模拟蓝牙输入和独立触控测试应用，验证视频键分开映射及共享键模式。真实手机、遥控器固件和各视频应用的兼容性有待逐一验证。
+测试覆盖 69 项单元测试，以及 Android 16 模拟器上的外接输入、触控、配置导入导出和从 2.0.0 经镜像下载并升级到 2.0.1 的流程。2.1.0 已使用 Shizuku 13.6、模拟蓝牙输入和独立触控测试应用，验证视频键分开映射及共享键模式。2.2.0 在 Android 16 模拟器上验证了从 2.1.0 覆盖升级、常驻通知、快捷开关、划掉最近任务、重启后恢复通知，以及 MonetSU ADB 模式下的模拟按键识别和绑定。真实手机、遥控器固件和各视频应用的兼容性有待逐一验证。
