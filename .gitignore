@@ -1,0 +1,16 @@
+/.gradle/
+/.idea/
+/.validation/
+**/build/
+local.properties
+*.iml
+*.jks
+*.keystore
+*.apk.idsig
+/dist/
+.private/
+*.apk
+*.p12
+*.dpapi
+*.aab
+.env*

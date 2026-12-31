@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">MoteDeck</string>
+    <string name="milliseconds">%1$d 毫秒</string>
+    <string name="service_name">MoteDeck 遥控助手</string>
+    <string name="service_summary">将外接遥控器的单击、双击和长按转换为手机操作</string>
+    <string name="service_description">接收硬件按键和前台窗口的包名，根据配置执行触屏手势、媒体和系统操作，或打开应用和网页。鼠标模式可显示指针。不读取屏幕内容。语音转文字使用手机的系统识别服务。可随时在此关闭。</string>
+    <color name="purple">#5145D9</color>
+    <style name="AppTheme" parent="BaseAppTheme"/>
+    <style name="BaseAppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@color/purple</item>
+        <item name="android:windowBackground">#F5F6FA</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/white</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
