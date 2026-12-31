@@ -4,6 +4,10 @@
 
 **[下载安装包](https://github.com/wildfirelh/MoteDeck-Android/releases/latest)**　·　[版本和校验文件](https://github.com/wildfirelh/MoteDeck-Android/releases)
 
+GitHub 连接困难时，可从 [镜像一](https://gh-proxy.com/https://github.com/wildfirelh/MoteDeck-Android/releases/download/v2.0.1/MoteDeck-Android-2.0.1.apk)、[镜像二](https://ghproxy.net/https://github.com/wildfirelh/MoteDeck-Android/releases/download/v2.0.1/MoteDeck-Android-2.0.1.apk) 或 [镜像三](https://gh-proxy.org/https://github.com/wildfirelh/MoteDeck-Android/releases/download/v2.0.1/MoteDeck-Android-2.0.1.apk) 下载 2.0.1。首次安装前请核对 APK 的 SHA-256。
+
+`7e87d917db51b09f7a978d01c36a2dc2833f42a39927d86577b08cd0f93c6f09`
+
 <p>
 <img src="docs/mapping.png" width="31%" alt="点选键位，分别设置单击、双击和长按">
 <img src="docs/library.png" width="31%" alt="使用模板、保存副本和迁移按键">
@@ -13,7 +17,7 @@
 ## 第一次使用
 
 1. 在系统蓝牙设置中配对遥控器。已连接时无需重复配对。
-2. 安装 APK，打开 MoteDeck，点「去开启」。在手机的无障碍设置中找到「MoteDeck 遥控助手」，阅读说明并开启服务。1.0 用户需手动覆盖安装一次，原有按键配置会保留。
+2. 安装 APK，打开 MoteDeck，点「去开启」。在手机的无障碍设置中找到「MoteDeck 遥控助手」，阅读说明并开启服务。[首次设置示意](docs/setup.png)　1.0 用户需手动覆盖安装一次，原有按键配置会保留。
 3. 进入「按键检测」按上下键。确认显示「无障碍服务已收到按键」和「符合设备筛选条件」。如需避免影响外接键盘，点「仅使用这台设备」。
 4. 打开抖音标准版的全屏视频流。按下键看下一条，按上键回上一条。默认保留其他按键原功能。
 5. 点首页加号添加抖音极速版、浏览器等应用。点应用名称切换要编辑的配置。实际生效的配置跟随前台应用。
@@ -45,7 +49,11 @@
 
 从 2.0 开始，在「设置 → 版本更新」可以手动检查、更改来源或关闭自动检查和自动下载。默认由系统每天安排检查，打开应用时也会补查。实际时间受省电设置影响。新版本可在非计费 Wi-Fi 下自动下载，打开应用时提示，安装仍需本人确认。
 
-自动模式从 gh-proxy.com、ghproxy.net、gh-proxy.org 或 jsDelivr 获取签名清单，从前三个镜像下载 APK，失败时换源。可固定镜像或选择 GitHub 直连。第三方镜像可见 IP 和请求地址，可能有缓存或临时不可用。更新请求不包含按键、设备绑定或应用配置。客户端使用已安装版本的证书验证清单签名，再核对长度、SHA-256、包名、版本和 APK 签名。验证失败时拒绝安装。首次安装请使用可信来源。
+自动模式仅连接镜像。从 2.0.1 开始，应用通过 gh-proxy.com、ghproxy.net 和 gh-proxy.org 检查 GitHub 最新正式版附件及 main 分支中的 update.json，另通过 jsDelivr 检查分支文件。若各站缓存时间不同，应用会在等待窗口内选择通过验证的最高版本。下载 APK 时优先使用返回该版本的代理镜像，失败时换源。jsDelivr 只提供清单。
+
+「设置 → 更新来源」可以固定某个镜像，也可以手动选择 GitHub 直连。已安装最新版时，点「检查更新 → 校验本版安装包」可验证下载及校验流程。第一次从应用内安装更新时，系统可能要求授权安装应用，授权后还需在系统安装界面点「更新」。
+
+第三方镜像可见 IP 和请求地址，可能有缓存或临时不可用。更新请求不包含按键、设备绑定或应用配置。客户端使用已安装版本的证书验证清单签名，再核对长度、SHA-256、包名、版本和 APK 签名。验证失败时拒绝安装。首次安装请使用可信来源。
 
 无障碍服务接收硬件按键及窗口的包名，具备操作屏幕和显示指针的能力。应用不请求读取屏幕节点，不保存按键历史。蓝牙由系统管理。配置保存在手机应用私有目录。要停止接收事件，请到系统设置关闭服务。
 
@@ -66,6 +74,6 @@
 
 维护者在 Windows 上使用 PowerShell 7.2+，设置 ANDROID_HOME 并将 JDK 的 bin 加入 PATH。修改 app/build.gradle 中的 versionCode 与 versionName，更新 release-notes.txt，运行 `.\build-apk.ps1`。脚本生成 dist 下的 APK、SHA-256 校验文件与根目录的签名 update.json。首次构建会在用户目录的 .android/motedeck-local 下生成密钥，密码由 Windows DPAPI 保护。覆盖升级需要原始签名。不要提交私钥或密码。
 
-发布时将 APK 和校验文件放到对应标签的 GitHub Release，例如标签 `v2.0.0` 和文件 `MoteDeck-Android-2.0.0.apk`。确认下载可用后，再将新 update.json 发布到 main。自行分发请修改 ReleaseSources.java 的仓库地址，并使用独立的应用 ID 和签名。
+发布时将 APK、校验文件和 update.json 一起放到对应标签的 GitHub Release，例如标签 `v2.0.1` 和文件 `MoteDeck-Android-2.0.1.apk`。设为最新正式版，确认下载可用后，再将同一份 update.json 发布到 main，并更新文首的镜像链接和摘要。自行分发请修改 ReleaseSources.java 的仓库地址，并使用独立的应用 ID 和签名。
 
 测试范围包括单元测试和 Android 16 模拟器的外接输入及触控测试。真实手机、遥控器固件和各视频应用的兼容性有待逐一验证。

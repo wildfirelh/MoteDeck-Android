@@ -92,7 +92,8 @@ final class UpdateClient {
                     UpdateManifest m=done.get();
                     if (best==null || m.code>best.code) best=m;
                     // Give other mirrors time to return a more recent signed manifest.
-                    stop=Math.min(stop,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(1800));
+                    long grace=best.newer ? 1800 : 3500;
+                    stop=Math.min(stop,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(grace));
                 } catch (ExecutionException ignored) { }
             }
         } finally {
@@ -139,7 +140,7 @@ final class UpdateClient {
             } catch (Exception invalid) { settings.edit().remove("downloaded").apply(); }
         }
         int mode=source();
-        for (String address : ReleaseSources.urls(mode,m.version)) {
+        for (String address : ReleaseSources.downloads(mode,m.version,m.via)) {
             if (mode!=source() || (!explicit && !(preload() && wifi()))) throw new IOException();
             File part=new File(context.getCacheDir(),"incoming.apk");
             try {

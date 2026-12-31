@@ -29,12 +29,39 @@ public class UpdateSafetyTest {
     @Test public void explicitModeUsesOnlySelectedHost() throws Exception {
         for (int i=1;i<=ReleaseSources.PROXIES.length;i++) {
             List<String> mirrors=ReleaseSources.urls(i,null);
-            assertEquals(1,mirrors.size());
-            assertEquals(ReleaseSources.LABELS[i],new URL(mirrors.get(0)).getHost());
+            String prefix="https://"+ReleaseSources.LABELS[i]+"/";
+            assertEquals(List.of(prefix+ReleaseSources.LATEST,prefix+ReleaseSources.RAW),mirrors);
+            assertEquals(1,ReleaseSources.urls(i,ReleaseVersion.parse("2.0.1")).size());
         }
         int direct=ReleaseSources.LABELS.length-1;
-        assertEquals(ReleaseSources.RAW,ReleaseSources.urls(direct,null).get(0));
+        assertEquals(List.of(ReleaseSources.LATEST,ReleaseSources.RAW),ReleaseSources.urls(direct,null));
         assertEquals("github.com",new URL(ReleaseSources.urls(direct,ReleaseVersion.parse("2.0.0")).get(0)).getHost());
+    }
+
+    @Test public void releaseAndBranchCanPropagateIndependently() {
+        List<String> urls=ReleaseSources.urls(0,null);
+        assertEquals(2*ReleaseSources.PROXIES.length+1,urls.size());
+        for (String host:ReleaseSources.PROXIES) {
+            String prefix="https://"+host+"/https://";
+            assertTrue(urls.contains(prefix+"github.com/wildfirelh/MoteDeck-Android/releases/latest/download/update.json"));
+            assertTrue(urls.contains(prefix+"raw.githubusercontent.com/wildfirelh/MoteDeck-Android/main/update.json"));
+        }
+        assertTrue(urls.contains(ReleaseSources.CDN));
+    }
+
+    @Test public void downloadPreferenceNeverAddsAHostOrOverridesManualChoice() throws Exception {
+        ReleaseVersion version=ReleaseVersion.parse("2.0.1");
+        List<String> fixed=ReleaseSources.urls(1,version);
+        List<String> normal=ReleaseSources.urls(0,version);
+        assertEquals(normal,ReleaseSources.downloads(0,version,"untrusted.test"));
+        assertEquals(normal,ReleaseSources.downloads(0,version,"cdn.jsdelivr.net"));
+        for (String host:ReleaseSources.PROXIES) {
+            List<String> ordered=ReleaseSources.downloads(0,version,host);
+            assertEquals(host,new URL(ordered.get(0)).getHost());
+            assertEquals(normal.size(),ordered.size());
+            assertTrue(ordered.containsAll(normal));
+            assertEquals(fixed,ReleaseSources.downloads(1,version,host));
+        }
     }
 
     @Test public void signedContentIsBoundToTheTrustedKeyAndExactBytes() throws Exception {
