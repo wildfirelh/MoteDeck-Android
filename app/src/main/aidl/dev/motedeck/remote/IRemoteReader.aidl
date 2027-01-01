@@ -6,4 +6,5 @@ interface IRemoteReader {
     void monitor(String descriptor, IRemoteListener listener, int learned) = 1;
     void stop() = 2;
     void probe(int token) = 3;
+    void voiceChannel(int generation) = 4;
 }

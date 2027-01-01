@@ -3,6 +3,7 @@ package dev.motedeck.remote;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -14,16 +15,33 @@ final class BluetoothNode {
     private static final Pattern END = Pattern.compile("Input (?:Reader|Processor|Dispatcher) State(?: \\([^)]*\\))?:");
     private static final Pattern BLUETOOTH = Pattern.compile(
             "bus=0x0005, vendor=0x[0-9a-fA-F]{4}, product=0x[0-9a-fA-F]{4}, "
-                    + "version=0x[0-9a-fA-F]{4}(?:, bluetoothAddress=[^,]+)?");
+                    + "version=0x[0-9a-fA-F]{4}");
+    private static final Pattern ADDRESS = Pattern.compile("(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}");
+
+    /** A session-local result. The optional address must never be logged or persisted. */
+    static final class Target {
+        final String path;
+        final String address;
+
+        private Target(Entry entry) {
+            path = entry.path;
+            address = entry.invalidAddress ? null : entry.address;
+        }
+    }
 
     private BluetoothNode() {}
 
     static String resolve(BufferedReader dump, String descriptor) throws IOException {
+        Target selected = target(dump, descriptor);
+        return selected == null ? null : selected.path;
+    }
+
+    static Target target(BufferedReader dump, String descriptor) throws IOException {
         if (descriptor == null || !DESCRIPTOR.matcher(descriptor).matches()) return null;
         boolean hub = false, devices = false, tail = false;
         Set<String> paths = new HashSet<>();
         Entry entry = null;
-        String result = null;
+        Target result = null;
         // Bound even a single unterminated line. A partial dump cannot prove uniqueness.
         StringBuilder buffer = new StringBuilder();
         for (int i = 0; i < 256 * 1024; i++) {
@@ -64,7 +82,7 @@ final class BluetoothNode {
             if (next || video || end) {
                 if (entry != null && descriptor.equalsIgnoreCase(entry.descriptor)) {
                     if (!descriptor.equals(entry.descriptor) || result != null || !entry.eligible()) return null;
-                    result = entry.path;
+                    result = new Target(entry);
                 }
                 if (end) return result;
                 if (tail) return null;
@@ -80,7 +98,8 @@ final class BluetoothNode {
 
     private static final class Entry {
         final boolean physical;
-        String descriptor, path;
+        String descriptor, path, address;
+        boolean seenUniqueId, invalidAddress;
         Boolean bluetooth, keyboard, enabled;
 
         Entry(String header) {
@@ -93,7 +112,28 @@ final class BluetoothNode {
                     && Boolean.TRUE.equals(enabled) && path != null && PATH.matcher(path).matches();
         }
 
+        // EventHub may report the same address twice, as UniqueId and in Identifier.
+        // Never infer it from the host's Location, a name, or a neighbouring device.
+        private void address(String value) {
+            if (!ADDRESS.matcher(value).matches()) {
+                invalidAddress = true;
+                return;
+            }
+            String normalized = value.toUpperCase(Locale.ROOT);
+            if (normalized.equals("00:00:00:00:00:00") || normalized.equals("02:00:00:00:00:00")
+                    || normalized.equals("FF:FF:FF:FF:FF:FF")
+                    || address != null && !address.equals(normalized)) {
+                invalidAddress = true;
+            } else {
+                address = normalized;
+            }
+        }
+
         boolean read(String line, Set<String> paths) {
+            if (line.startsWith("UniqueId:") && !line.startsWith("UniqueId: ")) {
+                invalidAddress = true;
+                return true;
+            }
             int colon = line.indexOf(": ");
             if (colon < 0) return true;
             String field = line.substring(0, colon);
@@ -109,7 +149,18 @@ final class BluetoothNode {
                 }
                 case "Identifier" -> {
                     if (bluetooth != null) return false;
-                    bluetooth = BLUETOOTH.matcher(line.substring(colon + 2)).matches();
+                    String[] fields = line.substring(colon + 2).split(", bluetoothAddress=", -1);
+                    bluetooth = BLUETOOTH.matcher(fields[0]).matches();
+                    for (int i = 1; i < fields.length; i++) {
+                        if (fields[i].contains(",")) bluetooth = false;
+                    }
+                    if (fields.length == 2) address(fields[1]);
+                    else if (fields.length > 2) invalidAddress = true;
+                }
+                case "UniqueId" -> {
+                    if (seenUniqueId) invalidAddress = true;
+                    seenUniqueId = true;
+                    address(line.substring(colon + 2));
                 }
                 case "Classes" -> {
                     if (keyboard != null) return false;

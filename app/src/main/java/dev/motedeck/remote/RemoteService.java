@@ -22,7 +22,7 @@ public final class RemoteService extends AccessibilityService {
         void statusChanged();
         boolean testing();
         void detected(KeyEvent event,boolean fromService);
-        void directDetected(InputDevice device,int code);
+        void directDetected(InputDevice device,int code,boolean bluetooth);
     }
 
     static Monitor monitor;
@@ -34,7 +34,7 @@ public final class RemoteService extends AccessibilityService {
         final int token=++sequence;
         final long until=SystemClock.uptimeMillis()+8000;
         InputDevice hit,device;
-        boolean probing;
+        boolean probing,bluetooth;
         int candidate;
         boolean active() { return SystemClock.uptimeMillis()<=until; }
     }
@@ -171,18 +171,19 @@ public final class RemoteService extends AccessibilityService {
 
     void cancelDirect() { directRouter.clear(); }
 
-    void direct(InputDevice device,int code,boolean down) {
+    void direct(InputDevice device,int code,boolean down,boolean bluetooth) {
         int id=device.getId();
         if (!down) { directRouter.up(id,code,false); return; }
         if (!unlocked() || profiles.paused()) return;
         if (code==KEYCODE_VOICE_ASSIST && voiceTest!=null && voiceTest.active()) {
             voiceTest.hit=device;
+            voiceTest.bluetooth=bluetooth;
             voiceTest.candidate=0;
-            if (monitor!=null) monitor.directDetected(device,code);
+            if (monitor!=null) monitor.directDetected(device,code,bluetooth);
             return;
         }
         if (monitor!=null && monitor.testing()) {
-            monitor.directDetected(device,code);
+            monitor.directDetected(device,code,bluetooth);
             return;
         }
         String pkg=foreground;

@@ -102,6 +102,11 @@ public final class StatusService extends Service {
         if (profiles.advanced() != null && RemoteService.link != null) {
             text += " · 专用键增强" + (paused ? "已暂停" : RemoteService.link.ready() ?
                     "已连接" : " · " + RemoteService.link.status());
+            if (!paused && RemoteService.link.ready() && profiles.voiceChannel(profiles.advanced())) {
+                int state=RemoteService.link.channelState();
+                text += state==VoiceChannel.READY?" · 黑键已连接":
+                        VoiceChannel.pending(state)?" · 黑键连接中":" · 黑键未连接";
+            }
         } else {
             text += " · 点按查看设置";
         }

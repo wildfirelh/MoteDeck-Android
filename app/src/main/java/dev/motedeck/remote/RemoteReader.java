@@ -1,5 +1,6 @@
 package dev.motedeck.remote;
 
+import android.content.Context;
 import android.os.IBinder;
 import android.os.RemoteException;
 import android.os.SystemClock;
@@ -13,12 +14,14 @@ import java.nio.charset.StandardCharsets;
 public final class RemoteReader extends IRemoteReader.Stub {
     static final int READY=1, NOT_FOUND=2, CLOSED=3;
     private Session current;
-    public RemoteReader() {}
+    private final Context context;
+    public RemoteReader() { this(null); }
+    public RemoteReader(Context context) { this.context=context; }
 
     @Override public synchronized void monitor(String descriptor,IRemoteListener listener,int learned) {
         stop();
         if (listener==null || descriptor==null || !descriptor.matches("[0-9a-fA-F]{40}")) return;
-        Session session=new Session(descriptor,listener,learned);
+        Session session=new Session(context,descriptor,listener,learned);
         current=session;
         try {
             listener.asBinder().linkToDeath(session,0);
@@ -32,10 +35,17 @@ public final class RemoteReader extends IRemoteReader.Stub {
     @Override public synchronized void probe(int token) {
         if (current!=null) current.probe(token);
     }
+    @Override public synchronized void voiceChannel(int generation) {
+        if (current!=null) current.voiceChannel(generation);
+    }
     @Override public void destroy() { stop(); System.exit(0); }
 
     private static final class Session extends Thread implements IBinder.DeathRecipient {
         final String descriptor;
+        final Context context;
+        private BluetoothVoice voice;
+        private String address;
+        private volatile boolean ready;
         final IRemoteListener listener;
         final int learned;
         private int probeToken;
@@ -43,8 +53,9 @@ public final class RemoteReader extends IRemoteReader.Stub {
         private volatile boolean closed;
         private Process child;
 
-        Session(String descriptor,IRemoteListener listener,int learned) {
+        Session(Context context,String descriptor,IRemoteListener listener,int learned) {
             super("ChromecastKeys");
+            this.context=context;
             this.descriptor=descriptor;
             this.listener=listener;
             this.learned=VoiceSignal.valid(learned)?learned:0;
@@ -53,6 +64,17 @@ public final class RemoteReader extends IRemoteReader.Stub {
         synchronized void probe(int token) {
             probeToken=token;
             probeUntil=SystemClock.uptimeMillis()+8000;
+        }
+
+        synchronized void voiceChannel(int generation) {
+            if (voice!=null) voice.close();
+            voice=null;
+            if (generation==0 || closed || !ready) return;
+            voice=new BluetoothVoice(event->{
+                try { if (!closed) listener.voice(generation,event); }
+                catch (RemoteException gone) { closeSession(); }
+            });
+            voice.start(context,address);
         }
 
         private synchronized void candidate(int signal) {
@@ -68,6 +90,7 @@ public final class RemoteReader extends IRemoteReader.Stub {
         synchronized void closeSession() {
             if (closed) return;
             closed=true;
+            voiceChannel(0);
             if (child!=null) child.destroy();
             listener.asBinder().unlinkToDeath(this,0);
         }
@@ -83,19 +106,22 @@ public final class RemoteReader extends IRemoteReader.Stub {
             child=null;
         }
 
-        private String findNode() throws IOException {
+        private BluetoothNode.Target findNode() throws IOException {
             try (BufferedReader in=startProcess("/system/bin/dumpsys","-t","4","input")) {
-                return BluetoothNode.resolve(in,descriptor);
+                return BluetoothNode.target(in,descriptor);
             } finally { finishProcess(); }
         }
 
-        private boolean stillSelected(String path) throws IOException {
+        private boolean stillSelected(BluetoothNode.Target target) throws IOException {
             // A reconnect can recycle an event number. Check the descriptor a second
             // time with the reader running, before accepting anything from the pipe.
             Process verify=new ProcessBuilder("/system/bin/dumpsys","-t","4","input").start();
             try (BufferedReader dump=new BufferedReader(new InputStreamReader(
                     verify.getInputStream(),StandardCharsets.UTF_8))) {
-                return path.equals(BluetoothNode.resolve(dump,descriptor)) && !closed && child.isAlive();
+                BluetoothNode.Target check=BluetoothNode.target(dump,descriptor);
+                if (check==null || !target.path.equals(check.path) || closed || !child.isAlive()) return false;
+                if (target.address!=null && target.address.equals(check.address)) address=target.address;
+                return true;
             } finally { verify.destroy(); }
         }
 
@@ -112,12 +138,13 @@ public final class RemoteReader extends IRemoteReader.Stub {
         @Override public void run() {
             int status=NOT_FOUND;
             try {
-                String path=findNode();
-                if (path==null || closed) return;
+                BluetoothNode.Target target=findNode();
+                if (target==null || closed) return;
                 status=CLOSED;
-                try (BufferedReader events=startProcess("/system/bin/getevent","-t",path)) {
-                    if (!stillSelected(path)) return;
+                try (BufferedReader events=startProcess("/system/bin/getevent","-t",target.path)) {
+                    if (!stillSelected(target)) return;
                     ConsumerDecoder decoder=new ConsumerDecoder(this::key,this::cancelKeys,learned,this::candidate);
+                    ready=true;
                     if (!closed) listener.state(READY);
                     String line;
                     while (!closed && (line=events.readLine())!=null) decoder.accept(line);

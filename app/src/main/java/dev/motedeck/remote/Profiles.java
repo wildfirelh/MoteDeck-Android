@@ -79,6 +79,14 @@ final class Profiles {
     }
 
     String advanced() { return prefs.getString("remoteReader",null); }
+    boolean voiceChannel(String descriptor) {
+        return descriptor!=null && descriptor.equals(advanced()) &&
+                descriptor.equals(prefs.getString("voiceChannel",null));
+    }
+    void voiceChannel(String descriptor,boolean enabled) {
+        if (descriptor!=null && descriptor.equals(advanced()))
+            prefs.edit().putString("voiceChannel",enabled?descriptor:null).apply();
+    }
     int voiceSignal(String descriptor) {
         int signal=prefs.getInt("voiceSignal/"+descriptor,0);
         return VoiceSignal.valid(signal)?signal:0;
@@ -90,7 +98,10 @@ final class Profiles {
         else if (VoiceSignal.valid(signal)) prefs.edit().putInt(key,signal).apply();
     }
     void advanced(InputDevice device) {
-        prefs.edit().putString("remoteReader",device==null?null:device.getDescriptor())
+        String selected=device==null?null:device.getDescriptor();
+        SharedPreferences.Editor change=prefs.edit();
+        if (selected==null || !selected.equals(advanced())) change.remove("voiceChannel");
+        change.putString("remoteReader",selected)
                 .putString("remoteLabel",device==null?null:device.getName()).apply();
     }
     int logical(KeySignal signal) {

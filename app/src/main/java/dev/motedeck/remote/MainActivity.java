@@ -30,6 +30,7 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
     private LinearLayout body, nav;
     private KeySignal last;
     private int directKey;
+    private boolean viaBluetooth;
     private RemoteService.VoiceTest voiceTest;
     private boolean voiceTimeout;
     private final Runnable voiceDeadline=()->{
@@ -124,7 +125,7 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
         StatusService.restore(this);
         if (page==1 && learning==KeyEvent.KEYCODE_VOICE_ASSIST && voiceTest!=null
                 && voiceTest==RemoteService.voiceTest && voiceTest.hit!=null) {
-            directDetected(voiceTest.hit,KeyEvent.KEYCODE_VOICE_ASSIST);
+            directDetected(voiceTest.hit,KeyEvent.KEYCODE_VOICE_ASSIST,voiceTest.bluetooth);
         } else {
             render();
             scheduleVoiceDeadline();
@@ -415,6 +416,11 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
         }).show();
     }
     private void startLearning(int code) {
+        if (code==KeyEvent.KEYCODE_VOICE_ASSIST && RemoteService.link!=null &&
+                VoiceChannel.pending(RemoteService.link.channelState())) {
+            toast("黑键蓝牙通道正在连接，连接后直接按黑键即可");
+            return;
+        }
         stopVoiceTest();
         clearDetection();
         learning=code;
@@ -479,11 +485,12 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
         } else render();
     }
 
-    @Override public void directDetected(InputDevice device,int code) {
+    @Override public void directDetected(InputDevice device,int code,boolean bluetooth) {
         clearDetection();
         lastTime=android.os.SystemClock.uptimeMillis();
         lastDevice=device;
         directKey=code;
+        viaBluetooth=bluetooth;
         seenByService=true;
         if (page==0) chooseKey(code);
         else render();
@@ -498,7 +505,12 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
         if (voiceTest==null || RemoteService.voiceTest!=voiceTest) return "检测已中断，请点「重新测试语音键」。";
         boolean probing=voiceTest!=null && RemoteService.voiceTest==voiceTest && voiceTest.probing;
         if (!voiceTimeout) return (probing?"增强检测中 · ":"")+"8 秒内只按黑色语音键，再松开";
-        if (probing) return "增强已连接，未收到可用按键。语音键可能走独立蓝牙通道，或由系统接管。";
+        if (probing) {
+            if (!profiles.voiceChannel(profiles.advanced())) return "普通按键通道没有收到黑键。请点下方「黑键蓝牙通道」试用。";
+            return RemoteService.link!=null && RemoteService.link.channelState()==VoiceChannel.READY?
+                    "已连接两个通道，仍未收到有效按键。可尝试重新连接，或改用长按确认键。":
+                    "请查看下方「黑键蓝牙通道」的连接状态，点此通道可重试。";
+        }
         return profiles.advanced()==null?"普通检测未收到按键。可先用 MonetSU 或 Shizuku 连接专用键增强，再重新测试。":
                 "本次增强检测未连通或已中断。请检查无障碍、遥控器和授权状态后重新测试。";
     }
@@ -548,6 +560,7 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
         String data=raw?(directKey==KeyEvent.KEYCODE_VOICE_ASSIST?"增强已识别 · 系统仍可能接管":"增强已识别 · 可单独映射"):received?"键码 "+last.code+"    ·    扫描码 "+last.scan:
                 voice?voiceHint():"检测遥控器传给手机的按键信号";
         if (candidate) data=bindable?test.device.getName()+"\n"+id:"扫描码 240 没有独立编号，无法单独绑定。";
+        if (raw && viaBluetooth) data="黑键蓝牙通道已识别 · 可设置动作";
         centered(panel,data,14,raw || bindable?ACCENT:MUTED,false);
         if (received) {
             gap(panel,10);
@@ -585,7 +598,12 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
             }
             gap(body,8);
         }
-        remote.panel(body,candidate?test.device:lastDevice);
+        remote.panel(body,candidate?test.device:lastDevice,()->{
+            stopVoiceTest();
+            clearDetection();
+            learning=0;
+            scroll.scrollTo(0,0);
+        });
         if (unknown && !enhancing) {
             gap(body,8);
             full(body,button(logical==Keys.SHARED?"设置共享键动作":"使用共享键",MAP,false,()->{
@@ -617,7 +635,7 @@ public final class MainActivity extends Ui implements RemoteService.Monitor {
         }
         heading(body,"识别专用键");
         description(body,"先按方向键确认能收到信号，再按 YouTube 或 Netflix。两键若都是 0 / 240，可点上方「专用键增强」。增强仅在指定的蓝牙遥控器上工作，部分固件不提供独立编号。");
-        description(body,"语音键可能被系统接管，或使用独立的蓝牙通道。此处仅检测按键，不读取遥控器麦克风。");
+        description(body,"视频键能识别但黑键没反应时，试用「黑键蓝牙通道」。连接后直接按黑键。仅收到单次请求的遥控器可设置单击，不支持长按。");
     }
 
     private void centered(LinearLayout panel,String label,int size,int color,boolean bold) {

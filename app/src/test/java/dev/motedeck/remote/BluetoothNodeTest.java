@@ -11,6 +11,8 @@ public class BluetoothNodeTest {
     private static final String TARGET = "0123456789abcdef0123456789abcdef01234567";
     private static final String OTHER = "123456789abcdef0123456789abcdef012345678";
     private static final String PATH = "/dev/input/event13";
+    private static final String ADDRESS = "CA:FE:BA:BE:12:34";
+    private static final String UNIQUE = "      UniqueId: ca:fe:ba:be:12:34\n";
     private static final String BEGIN = "Input Manager State:\nEvent Hub State:\n"
             + "  BuiltInKeyboardId: -2\n  Devices:\n";
     private static final String DEVICE = "    8: Chromecast Remote\n"
@@ -23,6 +25,53 @@ public class BluetoothNodeTest {
 
     private static String resolve(String entries) throws IOException {
         return BluetoothNode.resolve(new BufferedReader(new StringReader(BEGIN + entries + END)), TARGET);
+    }
+
+    private static String address(String entries) throws IOException {
+        BluetoothNode.Target node = BluetoothNode.target(
+                new BufferedReader(new StringReader(BEGIN + entries + END)), TARGET);
+        assertNotNull(node);
+        assertEquals(PATH, node.path);
+        assertEquals(PATH, resolve(entries));
+        return node.address;
+    }
+
+    private static String withAddress(String value) {
+        return DEVICE.replace("version=0xabcd", "version=0xabcd, bluetoothAddress=" + value);
+    }
+
+    @Test public void usesOnlyTheAddressFromTheSelectedEntry() throws IOException {
+        assertEquals(ADDRESS, address(DEVICE + UNIQUE));
+        assertEquals(ADDRESS, address(withAddress("Ca:fE:bA:Be:12:34")));
+        assertEquals(ADDRESS, address(withAddress(ADDRESS) + UNIQUE));
+        assertEquals(ADDRESS, address(withAddress(ADDRESS).replace("      Identifier:", UNIQUE + "      Identifier:")));
+        String other = withAddress(ADDRESS).replace(TARGET, OTHER)
+                .replace("8: ", "9: ").replace("event13", "event9");
+        assertNull(address(other + DEVICE));
+        assertNull(address(DEVICE + other));
+        assertNull(address(DEVICE.replace("Chromecast Remote", ADDRESS) + "      Location: " + ADDRESS + "\n"));
+        assertEquals(ADDRESS, address(other + DEVICE + UNIQUE)); // EventHub sub-devices may share a MAC.
+        assertEquals("C0:12:34:56:78:90", address(other + withAddress("c0:12:34:56:78:90")));
+    }
+
+    @Test public void rejectsDuplicateOrConflictingAddressesWithoutBreakingHid() throws IOException {
+        assertNull(address(DEVICE + UNIQUE + UNIQUE));
+        assertNull(address(withAddress(ADDRESS) + "      UniqueId:\n"));
+        assertNull(address(withAddress(ADDRESS + ", bluetoothAddress=" + ADDRESS)));
+        assertNull(address(withAddress("C0:12:34:56:78:90") + UNIQUE));
+        assertNull(address(withAddress(ADDRESS) + "      UniqueId: 11:22:33:44:55:66\n"));
+    }
+
+    @Test public void malformedOrRedactedAddressesNeverReachTheTarget() throws IOException {
+        for (String value : new String[]{"", "<not set>", "unknown", "XX:XX:XX:BE:12:34",
+                "00:00:00:00:00:00", "02:00:00:00:00:00", "ff:ff:ff:ff:ff:ff",
+                "CAFE:BA:BE:12:34", "CA:FE:BA:BE:12", "CA:FE:BA:BE:12:34:56",
+                "CA:FE:BA:BE:12:３４", ADDRESS + " ", " " + ADDRESS, ADDRESS + ";id"}) {
+            assertNull(value, address(withAddress(value)));
+            assertNull(value, address(DEVICE + "      UniqueId: " + value + "\n"));
+            assertNull(value, address(withAddress(value) + UNIQUE));
+            assertNull(value, address(withAddress(ADDRESS) + "      UniqueId: " + value + "\n"));
+        }
     }
 
     @Test public void requiresOneExactDescriptorAmongSeveralEntries() throws IOException {

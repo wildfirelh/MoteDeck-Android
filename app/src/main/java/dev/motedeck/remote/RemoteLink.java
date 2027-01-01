@@ -51,6 +51,24 @@ final class RemoteLink implements InputManager.InputDeviceListener {
     String status() { return status; }
     boolean ready() { return session!=null && session.ready; }
 
+    int channelState() { return ready()?session.channelState:VoiceChannel.OFF; }
+
+    void updateChannel() {
+        if (!ready()) return;
+        Connection c=session;
+        boolean enabled=profiles.voiceChannel(c.descriptor) && owner.unlocked() && !profiles.paused();
+        int token=++c.generation;
+        c.channelState=enabled?VoiceChannel.CONNECTING:VoiceChannel.OFF;
+        c.clearVoice();
+        try {
+            c.reader.voiceChannel(enabled?token:0);
+        } catch (RemoteException | RuntimeException unavailable) {
+            c.channelState=VoiceChannel.FAILED;
+        }
+        StatusService.refresh(owner);
+        if (RemoteService.monitor!=null) RemoteService.monitor.statusChanged();
+    }
+
     boolean handles(InputDevice device) {
         return session!=null && session.ready && device!=null && session.id==device.getId()
                 && session.descriptor.equals(device.getDescriptor());
@@ -168,11 +186,29 @@ final class RemoteLink implements InputManager.InputDeviceListener {
         final String descriptor;
         final int learned;
         boolean ready;
+        int generation, channelState;
+        private final VoiceEdges voiceEdges=new VoiceEdges();
         IRemoteReader reader;
         Connection(InputDevice device) {
             id=device.getId();
             descriptor=device.getDescriptor();
             learned=profiles.voiceSignal(descriptor);
+        }
+
+        private void clearVoice() {
+            voiceEdges.reset();
+            owner.cancelDirect();
+        }
+
+        private InputDevice selected() {
+            if (session!=this || !ready || !owner.unlocked() || profiles.paused()) return null;
+            InputDevice device=inputs.getInputDevice(id);
+            return handles(device) && profiles.accepts(device) && descriptor.equals(profiles.advanced())?device:null;
+        }
+
+        private void voiceKey(InputDevice device,boolean down,boolean bluetooth) {
+            if (voiceEdges.accept(bluetooth,down,SystemClock.uptimeMillis()))
+                owner.direct(device,KeyEvent.KEYCODE_VOICE_ASSIST,down,bluetooth);
         }
 
         final IRemoteListener listener=new IRemoteListener.Stub() {
@@ -182,10 +218,29 @@ final class RemoteLink implements InputManager.InputDeviceListener {
                     if (value==RemoteReader.READY) {
                         ready=true;
                         report("已连接，请按专用键测试");
+                        if (profiles.voiceChannel(descriptor)) updateChannel();
                     } else fail(value==RemoteReader.NOT_FOUND?"未找到唯一的蓝牙遥控器节点":"读取中断或被系统限制");
                 });
             }
-            public void cancel() { main.post(()->{ if (session==Connection.this) owner.cancelDirect(); }); }
+            public void cancel() { main.post(()->{ if (session==Connection.this) clearVoice(); }); }
+            public void voice(int token,int event) {
+                main.post(()->{
+                    if (generation!=token || !profiles.voiceChannel(descriptor)) return;
+                    InputDevice device=selected();
+                    if (device==null) return;
+                    if (event==VoiceChannel.DOWN || event==VoiceChannel.UP) {
+                        if (channelState==VoiceChannel.READY)
+                            voiceKey(device,event==VoiceChannel.DOWN,true);
+                    } else if (event==VoiceChannel.CANCEL) {
+                        if (voiceEdges.bluetoothHeld()) clearVoice();
+                    } else {
+                        if (channelState==VoiceChannel.READY && event!=VoiceChannel.READY) clearVoice();
+                        channelState=event;
+                        StatusService.refresh(owner);
+                        if (RemoteService.monitor!=null) RemoteService.monitor.statusChanged();
+                    }
+                });
+            }
             public void candidate(int token,int signal) {
                 if (signal!=-1 && !VoiceSignal.valid(signal)) return;
                 main.post(()->{
@@ -202,10 +257,10 @@ final class RemoteLink implements InputManager.InputDeviceListener {
             public void key(int code,boolean down) {
                 if (!Keys.dedicated(code)) return;
                 main.post(()->{
-                    if (session!=Connection.this || !ready) return;
-                    InputDevice device=inputs.getInputDevice(id);
-                    if (handles(device) && profiles.accepts(device) && descriptor.equals(profiles.advanced()))
-                        owner.direct(device,code,down);
+                    InputDevice device=selected();
+                    if (device==null) return;
+                    if (code==KeyEvent.KEYCODE_VOICE_ASSIST) voiceKey(device,down,false);
+                    else owner.direct(device,code,down,false);
                 });
             }
         };

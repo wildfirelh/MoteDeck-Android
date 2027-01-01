@@ -27,7 +27,7 @@ final class RemoteOptions {
     }
     void close() { Shizuku.removeRequestPermissionResultListener(permissions); }
 
-    void panel(LinearLayout body, InputDevice device) {
+    void panel(LinearLayout body, InputDevice device,Runnable resetTest) {
         String selected=profiles.advanced();
         RemoteLink link=RemoteService.link;
         boolean active=selected!=null;
@@ -35,7 +35,43 @@ final class RemoteOptions {
                 (link==null?"请开启无障碍服务":link.status()):"尝试分开 YouTube 和 Netflix，检测黑色语音键";
         LinearLayout card=ui.card();
         ui.full(card,ui.item(REMOTE,"专用键增强", "MonetSU / Shizuku · "+status,()->menu(device)));
+        if (active) {
+            ui.divider(card,61);
+            boolean enabled=profiles.voiceChannel(selected);
+            int state=link==null?VoiceChannel.OFF:link.channelState();
+            String subtitle=enabled && state==VoiceChannel.OFF?"等待专用键增强连接":VoiceChannel.label(state);
+            ui.full(card,ui.item(BLUETOOTH,"黑键蓝牙通道"+(enabled?"":" · 试用"),subtitle,
+                    ()->channel(selected,resetTest)));
+        }
         ui.full(body,card);
+    }
+
+    private void channel(String descriptor,Runnable resetTest) {
+        if (!descriptor.equals(profiles.advanced())) return;
+        if (profiles.voiceChannel(descriptor)) {
+            ui.dialog("黑键蓝牙通道").setMessage("控制通道连接后，直接按黑色语音键即可检测。部分固件只发送单击，无法判断长按。关闭后仍保留普通按键和视频键增强。")
+                    .setNegativeButton("取消",null)
+                    .setNeutralButton("关闭通道",(d,i)->setChannel(descriptor,false,resetTest))
+                    .setPositiveButton("重新连接",(d,i)->setChannel(descriptor,true,resetTest)).show();
+            return;
+        }
+        if (RemoteService.link==null || !RemoteService.link.ready()) {
+            ui.toast("请先连接专用键增强，按一下方向键唤醒遥控器");
+            return;
+        }
+        String name=profiles.prefs.getString("remoteLabel","遥控器");
+        ui.dialog("连接「"+name+"」的黑键？")
+                .setMessage("使用已授权的 MonetSU 或 Shizuku，通过蓝牙接收这台遥控器的 ATVV 控制通知。只识别按键，不订阅音频，也不发送开麦指令。\n\n启用后，增强连接时会自动重连，可能增加耗电。锁屏或暂停映射时断开。系统或遥控器可能不支持。\n\n等显示「控制通道已连接」，再按黑色语音键。")
+                .setNegativeButton("取消",null)
+                .setPositiveButton("开启并连接",(d,i)->setChannel(descriptor,true,resetTest)).show();
+    }
+
+    private void setChannel(String descriptor,boolean enabled,Runnable resetTest) {
+        if (!descriptor.equals(profiles.advanced())) return;
+        resetTest.run();
+        profiles.voiceChannel(descriptor,enabled);
+        if (RemoteService.link!=null) RemoteService.link.updateChannel();
+        refresh.run();
     }
 
     private void menu(InputDevice device) {
